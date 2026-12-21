@@ -1,14 +1,30 @@
 # Ember Knight
 
-A retro pixel-art action platformer rendered on a crisp `320×180` virtual canvas with hand-crafted sprite matrices, four distinct worlds ending in a **Crown Golem** boss battle, tight arcade platforming physics, and authentic 8-bit chiptune music and sound effects synthesized live with the Web Audio API.
+**Jump in. Slash fast. Conquer the Citadel.**
+
+A razor-sharp retro pixel-art action platformer playable **instantly in your browser** — no downloads, no installs, no waiting. Battle across four hand-crafted worlds, chain stomp combos over leaping slimes and fiery wisps, crank up authentic live-synthesized **8-bit chiptunes**, and take down the **Crown Golem** boss in the crimson heights of Citadel Keep.
 
 <p align="center">
-  <img src="docs/media/gameplay-walkthrough.gif" alt="Ember Knight animated gameplay walkthrough across all four stages" width="840" />
+  <a href="https://ember-knight.ai.studio/">
+    <img src="docs/icons/play-now.svg" width="260" height="52" alt="Play Ember Knight Live Now" />
+  </a>
 </p>
 
 <p align="center">
-  <strong>4 Hand-Crafted Worlds</strong> · <strong>8-Bit Chiptune Audio</strong> · <strong>Crown Golem Boss</strong> · <strong>Keyboard &amp; Touch Controls</strong>
+  <a href="https://ember-knight.ai.studio/"><strong>https://ember-knight.ai.studio/</strong></a>
 </p>
+
+<p align="center">
+  <a href="https://ember-knight.ai.studio/">
+    <img src="docs/media/gameplay-walkthrough.gif" alt="Ember Knight animated gameplay walkthrough across all four stages — click to play live" width="840" />
+  </a>
+</p>
+
+<p align="center">
+  <strong>Instant Browser Play</strong> · <strong>4 Hand-Crafted Worlds</strong> · <strong>8-Bit Chiptune Audio</strong> · <strong>Crown Golem Boss</strong> · <strong>Desktop &amp; Mobile</strong>
+</p>
+
+> **Why players jump right in:** Tight coyote-time jumps and instant sword slashes make every leap feel crisp from second one. Beat the clock for an **S Rank**, toggle **Hard Mode (2× Score)** when you're ready to prove yourself, and chase your all-time high score right from **[ember-knight.ai.studio](https://ember-knight.ai.studio/)**.
 
 ---
 
@@ -55,10 +71,12 @@ A retro pixel-art action platformer rendered on a crisp `320×180` virtual canva
 ### Stage 4 · Citadel Keep (Boss Battle)
 
 <p align="center">
-  <img src="docs/screenshots/05-boss-fight.png" alt="Stage 4 Citadel Keep boss arena battling the Crown Golem with boss health bar" width="680" />
+  <a href="https://ember-knight.ai.studio/">
+    <img src="docs/screenshots/05-boss-fight.png" alt="Stage 4 Citadel Keep boss arena battling the Crown Golem with boss health bar — click to play" width="680" />
+  </a>
 </p>
 <p align="center">
-  <sub>Crimson twilight arena featuring dual spring pads, overhead timber ledges, and the multi-phase <strong>Crown Golem</strong> boss encounter.</sub>
+  <sub>Crimson twilight arena featuring dual spring pads, overhead timber ledges, and the multi-phase <strong>Crown Golem</strong> boss encounter. <a href="https://ember-knight.ai.studio/"><strong>Fight the boss live →</strong></a></sub>
 </p>
 
 ---
@@ -224,6 +242,22 @@ With `ffmpeg` installed, you can rebuild all icons, screenshots, GIF, and MP4 wa
 node scripts/gen-icons.mjs
 npx tsx scripts/render-media.ts
 ```
+
+---
+
+## Ready to Play?
+
+Skip the setup and start your run right now — free, fast, and playable on keyboard or mobile touch:
+
+<p align="center">
+  <a href="https://ember-knight.ai.studio/">
+    <img src="docs/icons/play-now.svg" width="240" height="48" alt="Play Ember Knight Live at ember-knight.ai.studio" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://ember-knight.ai.studio/"><strong>Launch Ember Knight → https://ember-knight.ai.studio/</strong></a>
+</p>
 
 ---
 
