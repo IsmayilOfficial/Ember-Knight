@@ -414,6 +414,89 @@ export class RetroAudioEngine {
     const now = this.ctx.currentTime;
     this.playTone(659.25, 880, 0.07, 'square', 0.055, now);
   }
+
+  public playAchievement(): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const notes: Array<[NoteName, number, number]> = [
+      ['G5', 0, 0.075],
+      ['B5', 0.07, 0.075],
+      ['D6', 0.14, 0.085],
+      ['G6', 0.22, 0.24],
+    ];
+    for (const [n, offset, dur] of notes) {
+      this.playTone(NOTE_FREQS[n], NOTE_FREQS[n], dur, 'square', 0.068, now + offset);
+      this.playTone(NOTE_FREQS[n] / 2, NOTE_FREQS[n] / 2, dur, 'triangle', 0.055, now + offset);
+    }
+  }
+
+  public playPowerup(): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const notes: Array<[NoteName, number, number]> = [
+      ['E5', 0, 0.06],
+      ['G5', 0.055, 0.06],
+      ['C6', 0.11, 0.07],
+      ['E6', 0.175, 0.18],
+    ];
+    for (const [n, offset, dur] of notes) {
+      this.playTone(NOTE_FREQS[n], NOTE_FREQS[n], dur, 'square', 0.065, now + offset);
+    }
+  }
+
+  public playFireball(): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.playTone(540, 190, 0.11, 'sawtooth', 0.065, now);
+    this.playNoise(0.08, 0.055, 1100, now);
+  }
+
+  public playShieldBreak(): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.playNoise(0.14, 0.095, 2200, now);
+    this.playTone(980, 320, 0.16, 'triangle', 0.09, now);
+    this.playTone(640, 180, 0.15, 'square', 0.055, now + 0.04);
+  }
+
+  public playSecret(): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const notes: Array<[NoteName, number, number]> = [
+      ['G5', 0, 0.09],
+      ['Gb5', 0.085, 0.09],
+      ['Eb5', 0.17, 0.09],
+      ['A4', 0.255, 0.09],
+      ['Ab4', 0.34, 0.09],
+      ['E5', 0.425, 0.1],
+      ['Ab5', 0.52, 0.11],
+      ['C6', 0.625, 0.28],
+    ];
+    for (const [n, offset, dur] of notes) {
+      this.playTone(NOTE_FREQS[n], NOTE_FREQS[n], dur, 'square', 0.06, now + offset);
+    }
+  }
+
+  public playDash(): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.playNoise(0.08, 0.075, 2000, now);
+    this.playTone(460, 210, 0.1, 'triangle', 0.075, now);
+  }
+
+  public playFloorUp(): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const notes: Array<[NoteName, number, number]> = [
+      ['C5', 0, 0.065],
+      ['E5', 0.06, 0.065],
+      ['G5', 0.12, 0.065],
+      ['C6', 0.18, 0.16],
+    ];
+    for (const [n, offset, dur] of notes) {
+      this.playTone(NOTE_FREQS[n], NOTE_FREQS[n], dur, 'square', 0.06, now + offset);
+    }
+  }
 }
 
 export const sound = new RetroAudioEngine();

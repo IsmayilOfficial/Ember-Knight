@@ -12,9 +12,17 @@ export type GameState =
 
 export type Difficulty = 'normal' | 'hard';
 
+export type GameMode = 'campaign' | 'boss_rush' | 'endless';
+
+export type BossVariant = 'meadow' | 'canyon' | 'spire' | 'citadel';
+
+export type KeyAction = 'left' | 'right' | 'jump' | 'attack' | 'dash';
+
+export type KeyBindings = Record<KeyAction, string>;
+
 export type EnemyKind = 'slime' | 'bat' | 'beetle' | 'wisp' | 'boss';
 
-export type PickupKind = 'coin' | 'gem' | 'heart';
+export type PickupKind = 'coin' | 'gem' | 'heart' | 'shield' | 'fireball' | 'relic';
 
 export type TileKind =
   | '.' // Empty
@@ -23,6 +31,7 @@ export type TileKind =
   | 'B' // Decorative bridge / one-way platform
   | '^' // Spikes (up)
   | 'C' // Breakable crate
+  | 'D' // Breakable cracked secret wall
   | 'S' // Spring pad
   | 'K' // Checkpoint
   | 'G' // Goal banner
@@ -31,10 +40,14 @@ export type TileKind =
   | 'o' // Coin
   | 'g' // Gem
   | 'h' // Heart
+  | 'A' // Aegis Shield pickup
+  | 'F' // Ember Fireball pickup
+  | 'R' // Hidden Relic
   | 'e' // Slime enemy
   | 'b' // Bat enemy
   | 'r' // Beetle enemy
   | 'w' // Flame wisp
+  | 'M' // Mini-boss guardian
   | 'X'; // Boss (Crown Golem)
 
 export interface MovingPlatform {
@@ -74,6 +87,10 @@ export interface Enemy {
   alive: boolean;
   bossPhase?: 'idle' | 'charge' | 'jump' | 'slam' | 'recover';
   bossJumpCount?: number;
+  bossVariant?: BossVariant;
+  bossName?: string;
+  arenaMinX?: number;
+  arenaMaxX?: number;
 }
 
 export interface Pickup {
@@ -88,6 +105,18 @@ export interface Pickup {
   fromCrate?: boolean;
 }
 
+export interface Projectile {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  w: number;
+  h: number;
+  life: number;
+  fromPlayer: boolean;
+}
+
 export interface Crate {
   id: number;
   tx: number;
@@ -96,6 +125,21 @@ export interface Crate {
   y: number;
   broken: boolean;
   loot: PickupKind;
+}
+
+export interface SecretWall {
+  id: number;
+  tx: number;
+  ty: number;
+  x: number;
+  y: number;
+  broken: boolean;
+}
+
+export interface StageRecord {
+  bestTime: number;
+  bestScore: number;
+  bestCoins: number;
 }
 
 export interface Spring {
@@ -163,6 +207,7 @@ export interface LevelDefinition {
   id: number;
   name: string;
   subtitle: string;
+  relicName: string;
   theme: LevelTheme;
   grid: string[];
   movingPlatforms?: Array<{
@@ -185,10 +230,13 @@ export interface InputState {
   jumpPressed: boolean;
   attack: boolean;
   attackPressed: boolean;
+  dash: boolean;
+  dashPressed: boolean;
 }
 
 export interface HudSnapshot {
   state: GameState;
+  mode: GameMode;
   score: number;
   highScore: number;
   coins: number;
@@ -206,13 +254,48 @@ export interface HudSnapshot {
   bossHp: number;
   bossMaxHp: number;
   bossActive: boolean;
+  bossName: string;
   checkpointReached: boolean;
   enemiesDefeated: number;
   totalEnemiesInStage: number;
   stageBonus: number;
   timeBonus: number;
   clearRank: string;
+  stageDamageTaken: number;
+  hasShield: boolean;
+  fireballCharges: number;
+  relicFoundInStage: boolean;
+  isDashing: boolean;
+  dashCooldownPct: number;
+  endlessFloor: number;
+  bossRushRound: number;
+  bossRushTotal: number;
 }
+
+export type GameMilestoneEvent =
+  | { type: 'enemy_defeated'; combo: number; viaFireball: boolean }
+  | { type: 'crate_broken'; cratesInRun: number }
+  | { type: 'all_coins_in_stage'; stageIndex: number }
+  | { type: 'relic_found'; stageIndex: number }
+  | { type: 'boss_damaged_fireball' }
+  | { type: 'dash_evaded' }
+  | { type: 'boss_defeated'; damageTakenDuringBoss: number; difficulty: Difficulty; isFinalBoss: boolean }
+  | { type: 'boss_rush_cleared'; totalTime: number; difficulty: Difficulty }
+  | { type: 'endless_floor_reached'; floor: number; score: number }
+  | { type: 'score_reached'; score: number }
+  | {
+      type: 'stage_cleared';
+      stageIndex: number;
+      stageCount: number;
+      stageTime: number;
+      parTime: number;
+      damageTaken: number;
+      clearRank: string;
+      difficulty: Difficulty;
+      allCoinsCollected: boolean;
+      score: number;
+      coins: number;
+    };
 
 export interface SavedProgress {
   highScore: number;
@@ -221,4 +304,12 @@ export interface SavedProgress {
   sfxMuted: boolean;
   musicMuted: boolean;
   scanlines: boolean;
+  speedrunTimer: boolean;
+  selectedArmor: string;
+  stageRecords: Record<number, StageRecord>;
+  campaignCleared: boolean;
+  bossRushBestTime: number | null;
+  bestEndlessFloor: number;
+  bestEndlessScore: number;
+  keyBindings: KeyBindings;
 }

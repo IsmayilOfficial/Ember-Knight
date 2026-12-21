@@ -3,6 +3,9 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Award,
+  Gamepad2,
+  Lock,
   Music,
   Pause,
   Play,
@@ -10,15 +13,40 @@ import {
   Sword,
   Volume2,
   VolumeX,
+  Wind,
   X,
 } from 'lucide-react';
-import { GameCanvas } from './components/GameCanvas';
+import { BadgeIcon } from './components/BadgeIcon';
+import { BadgesModal } from './components/BadgesModal';
+import { DEFAULT_KEY_BINDINGS, GameCanvas } from './components/GameCanvas';
+import {
+  ACHIEVEMENTS,
+  ACHIEVEMENT_MAP,
+  AchievementDef,
+  AchievementState,
+  EMPTY_ACHIEVEMENT_STATE,
+  loadAchievementState,
+  saveAchievementState,
+} from './game/achievements';
 import { sound } from './game/audio';
 import { GameEngine } from './game/engine';
-import { LEVELS } from './game/levels';
-import type { Difficulty, HudSnapshot, InputState, SavedProgress } from './game/types';
+import { BOSS_RUSH_LEVELS, LEVELS } from './game/levels';
+import { ARMOR_PALETTES, ArmorPaletteId, isArmorUnlocked } from './game/sprites';
+import type {
+  Difficulty,
+  GameMilestoneEvent,
+  GameMode,
+  HudSnapshot,
+  InputState,
+  KeyAction,
+  KeyBindings,
+  SavedProgress,
+  StageRecord,
+} from './game/types';
 
 const STORAGE_KEY = 'ember_knight_progress_v1';
+
+const VALID_ARMOR_IDS = new Set<string>(ARMOR_PALETTES.map((a) => a.id));
 
 const DEFAULT_PROGRESS: SavedProgress = {
   highScore: 0,
@@ -27,13 +55,39 @@ const DEFAULT_PROGRESS: SavedProgress = {
   sfxMuted: false,
   musicMuted: false,
   scanlines: true,
+  speedrunTimer: true,
+  selectedArmor: 'crimson',
+  stageRecords: {},
+  campaignCleared: false,
+  bossRushBestTime: null,
+  bestEndlessFloor: 0,
+  bestEndlessScore: 0,
+  keyBindings: DEFAULT_KEY_BINDINGS,
 };
+
+function sanitizeBindings(raw: unknown): KeyBindings {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_KEY_BINDINGS };
+  const rec = raw as Partial<Record<KeyAction, unknown>>;
+  return {
+    left: typeof rec.left === 'string' && rec.left ? rec.left : DEFAULT_KEY_BINDINGS.left,
+    right: typeof rec.right === 'string' && rec.right ? rec.right : DEFAULT_KEY_BINDINGS.right,
+    jump: typeof rec.jump === 'string' && rec.jump ? rec.jump : DEFAULT_KEY_BINDINGS.jump,
+    attack: typeof rec.attack === 'string' && rec.attack ? rec.attack : DEFAULT_KEY_BINDINGS.attack,
+    dash: typeof rec.dash === 'string' && rec.dash ? rec.dash : DEFAULT_KEY_BINDINGS.dash,
+  };
+}
 
 function loadProgress(): SavedProgress {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_PROGRESS;
     const parsed = JSON.parse(raw) as Partial<SavedProgress>;
+    const selectedArmor =
+      typeof parsed.selectedArmor === 'string' && VALID_ARMOR_IDS.has(parsed.selectedArmor)
+        ? parsed.selectedArmor
+        : 'crimson';
+    const stageRecords =
+      parsed.stageRecords && typeof parsed.stageRecords === 'object' ? parsed.stageRecords : {};
     return {
       highScore: typeof parsed.highScore === 'number' ? parsed.highScore : 0,
       bestTime: typeof parsed.bestTime === 'number' ? parsed.bestTime : null,
@@ -41,6 +95,14 @@ function loadProgress(): SavedProgress {
       sfxMuted: Boolean(parsed.sfxMuted),
       musicMuted: Boolean(parsed.musicMuted),
       scanlines: parsed.scanlines !== false,
+      speedrunTimer: parsed.speedrunTimer !== false,
+      selectedArmor,
+      stageRecords,
+      campaignCleared: Boolean(parsed.campaignCleared) || typeof parsed.bestTime === 'number',
+      bossRushBestTime: typeof parsed.bossRushBestTime === 'number' ? parsed.bossRushBestTime : null,
+      bestEndlessFloor: typeof parsed.bestEndlessFloor === 'number' ? parsed.bestEndlessFloor : 0,
+      bestEndlessScore: typeof parsed.bestEndlessScore === 'number' ? parsed.bestEndlessScore : 0,
+      keyBindings: sanitizeBindings(parsed.keyBindings),
     };
   } catch {
     return DEFAULT_PROGRESS;
@@ -54,6 +116,29 @@ function formatTime(sec: number): string {
   return `${mins}:${rem.toString().padStart(2, '0')}`;
 }
 
+function formatSpeedTime(sec: number): string {
+  const clamped = Math.max(0, sec);
+  const mins = Math.floor(clamped / 60);
+  const wholeSecs = Math.floor(clamped % 60);
+  const centis = Math.floor((clamped % 1) * 100);
+  return `${mins}:${wholeSecs.toString().padStart(2, '0')}.${centis.toString().padStart(2, '0')}`;
+}
+
+function formatKeyCode(code: string): string {
+  if (code === 'Space') return 'Space';
+  if (code === 'ArrowLeft') return 'Left';
+  if (code === 'ArrowRight') return 'Right';
+  if (code === 'ArrowUp') return 'Up';
+  if (code === 'ArrowDown') return 'Down';
+  if (code === 'ShiftLeft') return 'L-Shift';
+  if (code === 'ShiftRight') return 'R-Shift';
+  if (code === 'ControlLeft') return 'L-Ctrl';
+  if (code === 'ControlRight') return 'R-Ctrl';
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  return code;
+}
+
 export default function App() {
   const initialProgress = useRef<SavedProgress>(loadProgress());
   const engineRef = useRef<GameEngine | null>(null);
@@ -62,18 +147,62 @@ export default function App() {
     right: false,
     jump: false,
     attack: false,
+    dash: false,
   });
 
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
+  const [selectedMode, setSelectedMode] = useState<GameMode>('campaign');
   const [sfxMuted, setSfxMuted] = useState(initialProgress.current.sfxMuted);
   const [musicMuted, setMusicMuted] = useState(initialProgress.current.musicMuted);
   const [scanlines, setScanlines] = useState(initialProgress.current.scanlines);
+  const [speedrunTimer, setSpeedrunTimer] = useState(initialProgress.current.speedrunTimer);
   const [unlockedStage, setUnlockedStage] = useState(initialProgress.current.unlockedStage);
   const [bestTime, setBestTime] = useState<number | null>(initialProgress.current.bestTime);
-  const [activeModal, setActiveModal] = useState<'stages' | 'controls' | null>(null);
+  const [campaignCleared, setCampaignCleared] = useState(initialProgress.current.campaignCleared);
+  const [bossRushBestTime, setBossRushBestTime] = useState<number | null>(
+    initialProgress.current.bossRushBestTime,
+  );
+  const bossRushBestRef = useRef<number | null>(bossRushBestTime);
+  bossRushBestRef.current = bossRushBestTime;
+  const [lastBossRushPrevBest, setLastBossRushPrevBest] = useState<{
+    prevBest: number | null;
+    newTime: number;
+  } | null>(null);
+  const [bestEndlessFloor, setBestEndlessFloor] = useState(initialProgress.current.bestEndlessFloor);
+  const [bestEndlessScore, setBestEndlessScore] = useState(initialProgress.current.bestEndlessScore);
+  const [keyBindings, setKeyBindings] = useState<KeyBindings>(initialProgress.current.keyBindings);
+  const [listeningAction, setListeningAction] = useState<KeyAction | null>(null);
+  const [gamepadName, setGamepadName] = useState<string | null>(null);
+
+  const [stageRecords, setStageRecords] = useState<Record<number, StageRecord>>(
+    initialProgress.current.stageRecords,
+  );
+  const stageRecordsRef = useRef<Record<number, StageRecord>>(stageRecords);
+  stageRecordsRef.current = stageRecords;
+  const [lastStagePrevBest, setLastStagePrevBest] = useState<{
+    stageIndex: number;
+    prevBest: number | null;
+    newTime: number;
+  } | null>(null);
+  const [activeModal, setActiveModal] = useState<'stages' | 'badges' | 'controls' | null>(null);
+  const [achievements, setAchievements] = useState<AchievementState>(() => loadAchievementState());
+  const achievementsRef = useRef<AchievementState>(achievements);
+  achievementsRef.current = achievements;
+  const [selectedArmor, setSelectedArmor] = useState<ArmorPaletteId>(() => {
+    const initialId = initialProgress.current.selectedArmor as ArmorPaletteId;
+    const def = ARMOR_PALETTES.find((a) => a.id === initialId);
+    const savedAch = loadAchievementState();
+    return def && isArmorUnlocked(def, savedAch.unlocked) ? initialId : 'crimson';
+  });
+  const [toastQueue, setToastQueue] = useState<AchievementDef[]>([]);
+  const [stageNewBadges, setStageNewBadges] = useState<AchievementDef[]>([]);
+
+  const isEndlessUnlocked =
+    campaignCleared || bestTime !== null || Boolean(achievements.unlocked.crown_slayer);
 
   const [hud, setHud] = useState<HudSnapshot>({
     state: 'TITLE_MENU',
+    mode: 'campaign',
     score: 0,
     highScore: initialProgress.current.highScore,
     coins: 0,
@@ -91,12 +220,22 @@ export default function App() {
     bossHp: 0,
     bossMaxHp: 0,
     bossActive: false,
+    bossName: 'Crown Golem',
     checkpointReached: false,
     enemiesDefeated: 0,
     totalEnemiesInStage: 0,
     stageBonus: 0,
     timeBonus: 0,
     clearRank: 'A',
+    stageDamageTaken: 0,
+    hasShield: false,
+    fireballCharges: 0,
+    relicFoundInStage: false,
+    isDashing: false,
+    dashCooldownPct: 1,
+    endlessFloor: 1,
+    bossRushRound: 1,
+    bossRushTotal: BOSS_RUSH_LEVELS.length,
   });
 
   useEffect(() => {
@@ -114,24 +253,49 @@ export default function App() {
           sfxMuted: patch.sfxMuted ?? sfxMuted,
           musicMuted: patch.musicMuted ?? musicMuted,
           scanlines: patch.scanlines ?? scanlines,
+          speedrunTimer: patch.speedrunTimer ?? speedrunTimer,
+          selectedArmor: patch.selectedArmor ?? selectedArmor,
+          stageRecords: patch.stageRecords ?? stageRecords,
+          campaignCleared: patch.campaignCleared ?? campaignCleared,
+          bossRushBestTime:
+            patch.bossRushBestTime !== undefined ? patch.bossRushBestTime : bossRushBestTime,
+          bestEndlessFloor: patch.bestEndlessFloor ?? bestEndlessFloor,
+          bestEndlessScore: patch.bestEndlessScore ?? bestEndlessScore,
+          keyBindings: patch.keyBindings ?? keyBindings,
         };
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       } catch {
         // Ignore storage errors in restricted environments
       }
     },
-    [hud.highScore, bestTime, unlockedStage, sfxMuted, musicMuted, scanlines],
+    [
+      hud.highScore,
+      bestTime,
+      unlockedStage,
+      sfxMuted,
+      musicMuted,
+      scanlines,
+      speedrunTimer,
+      selectedArmor,
+      stageRecords,
+      campaignCleared,
+      bossRushBestTime,
+      bestEndlessFloor,
+      bestEndlessScore,
+      keyBindings,
+    ],
   );
 
   const handleHudUpdate = useCallback((snapshot: HudSnapshot) => {
     setHud(snapshot);
-    if (snapshot.state === 'ROUND_SUMMARY' || snapshot.state === 'VICTORY') {
+    if (snapshot.mode === 'campaign' && (snapshot.state === 'ROUND_SUMMARY' || snapshot.state === 'VICTORY')) {
       setUnlockedStage((prev) => {
         const target = Math.min(LEVELS.length - 1, snapshot.stageIndex + (snapshot.state === 'ROUND_SUMMARY' ? 1 : 0));
         return Math.max(prev, target);
       });
     }
-    if (snapshot.state === 'VICTORY') {
+    if (snapshot.mode === 'campaign' && snapshot.state === 'VICTORY') {
+      setCampaignCleared(true);
       setBestTime((prev) => (prev === null || snapshot.totalTime < prev ? snapshot.totalTime : prev));
     }
   }, []);
@@ -145,8 +309,214 @@ export default function App() {
       sfxMuted,
       musicMuted,
       scanlines,
+      speedrunTimer,
+      selectedArmor,
+      stageRecords,
+      campaignCleared,
+      bossRushBestTime,
+      bestEndlessFloor,
+      bestEndlessScore,
+      keyBindings,
     });
-  }, [hud.highScore, bestTime, unlockedStage, sfxMuted, musicMuted, scanlines, persistProgress]);
+  }, [
+    hud.highScore,
+    bestTime,
+    unlockedStage,
+    sfxMuted,
+    musicMuted,
+    scanlines,
+    speedrunTimer,
+    selectedArmor,
+    stageRecords,
+    campaignCleared,
+    bossRushBestTime,
+    bestEndlessFloor,
+    bestEndlessScore,
+    keyBindings,
+    persistProgress,
+  ]);
+
+  // Listen for new custom keybinding when user is remapping a control
+  useEffect(() => {
+    if (!listeningAction) return;
+    const onCapture = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        setListeningAction(null);
+        return;
+      }
+      setKeyBindings((prev) => {
+        const next = { ...prev };
+        const previousKey = prev[listeningAction];
+        for (const act of Object.keys(next) as KeyAction[]) {
+          if (act !== listeningAction && next[act] === e.code) {
+            next[act] = previousKey;
+          }
+        }
+        next[listeningAction] = e.code;
+        return next;
+      });
+      sound.unlock();
+      sound.playSelect();
+      setListeningAction(null);
+    };
+    window.addEventListener('keydown', onCapture, true);
+    return () => window.removeEventListener('keydown', onCapture, true);
+  }, [listeningAction]);
+
+  // Auto-advance achievement unlock toast queue
+  useEffect(() => {
+    if (toastQueue.length === 0) return;
+    const timer = window.setTimeout(() => {
+      setToastQueue((prev) => prev.slice(1));
+    }, 3200);
+    return () => window.clearTimeout(timer);
+  }, [toastQueue]);
+
+  const handleMilestone = useCallback((event: GameMilestoneEvent) => {
+    const prev = achievementsRef.current;
+    const nextUnlocked = { ...prev.unlocked };
+    let nextPerfected = prev.perfectedCoinStages;
+    let nextFoundRelics = prev.foundRelics;
+    const newlyUnlocked: AchievementDef[] = [];
+
+    const tryUnlock = (id: string) => {
+      if (nextUnlocked[id]) return;
+      const def = ACHIEVEMENT_MAP[id];
+      if (!def) return;
+      nextUnlocked[id] = new Date().toISOString();
+      newlyUnlocked.push(def);
+    };
+
+    switch (event.type) {
+      case 'enemy_defeated':
+        tryUnlock('first_blood');
+        if (event.combo >= 4) tryUnlock('combo_master');
+        if (event.viaFireball) tryUnlock('power_master');
+        break;
+      case 'boss_damaged_fireball':
+        tryUnlock('power_master');
+        break;
+      case 'dash_evaded':
+        tryUnlock('dash_evade');
+        break;
+      case 'crate_broken':
+        if (event.cratesInRun >= 3) tryUnlock('crate_smasher');
+        break;
+      case 'relic_found':
+        tryUnlock('relic_finder');
+        if (!nextFoundRelics.includes(event.stageIndex)) {
+          nextFoundRelics = [...nextFoundRelics, event.stageIndex].sort((a, b) => a - b);
+        }
+        if (LEVELS.every((_, idx) => nextFoundRelics.includes(idx))) {
+          tryUnlock('all_relics');
+        }
+        break;
+      case 'all_coins_in_stage':
+        tryUnlock('coin_sweeper');
+        if (!nextPerfected.includes(event.stageIndex)) {
+          nextPerfected = [...nextPerfected, event.stageIndex].sort((a, b) => a - b);
+        }
+        if (LEVELS.every((_, idx) => nextPerfected.includes(idx))) {
+          tryUnlock('full_vault');
+        }
+        break;
+      case 'boss_defeated':
+        if (event.isFinalBoss) {
+          tryUnlock('crown_slayer');
+          if (event.damageTakenDuringBoss === 0) {
+            tryUnlock('flawless_boss');
+          }
+          setCampaignCleared(true);
+        }
+        break;
+      case 'boss_rush_cleared': {
+        tryUnlock('boss_rusher');
+        const prevBest = bossRushBestRef.current;
+        setLastBossRushPrevBest({ prevBest, newTime: event.totalTime });
+        setBossRushBestTime((curr) => (curr === null || event.totalTime < curr ? event.totalTime : curr));
+        break;
+      }
+      case 'endless_floor_reached':
+        if (event.floor >= 5) tryUnlock('tower_climber');
+        setBestEndlessFloor((curr) => Math.max(curr, event.floor));
+        setBestEndlessScore((curr) => Math.max(curr, event.score));
+        break;
+      case 'score_reached':
+        if (event.score >= 5000) tryUnlock('high_scorer');
+        break;
+      case 'stage_cleared': {
+        if (event.stageIndex + 1 >= event.stageCount) {
+          setCampaignCleared(true);
+        }
+        const prevRec = stageRecordsRef.current[event.stageIndex];
+        const prevBest = prevRec ? prevRec.bestTime : null;
+        setLastStagePrevBest({
+          stageIndex: event.stageIndex,
+          prevBest,
+          newTime: event.stageTime,
+        });
+        const nextRec: StageRecord = {
+          bestTime: prevRec ? Math.min(prevRec.bestTime, event.stageTime) : event.stageTime,
+          bestScore: prevRec ? Math.max(prevRec.bestScore, event.score) : event.score,
+          bestCoins: prevRec ? Math.max(prevRec.bestCoins, event.coins) : event.coins,
+        };
+        const updatedRecords = { ...stageRecordsRef.current, [event.stageIndex]: nextRec };
+        stageRecordsRef.current = updatedRecords;
+        setStageRecords(updatedRecords);
+
+        if (event.allCoinsCollected) {
+          tryUnlock('coin_sweeper');
+          if (!nextPerfected.includes(event.stageIndex)) {
+            nextPerfected = [...nextPerfected, event.stageIndex].sort((a, b) => a - b);
+          }
+          if (LEVELS.every((_, idx) => nextPerfected.includes(idx))) {
+            tryUnlock('full_vault');
+          }
+        }
+        if (event.parTime - event.stageTime >= 15) tryUnlock('speed_runner');
+        if (event.clearRank === 'S') tryUnlock('s_rank');
+        if (event.damageTaken === 0) tryUnlock('no_hit_stage');
+        if (event.stageIndex + 1 >= event.stageCount && event.difficulty === 'hard') {
+          tryUnlock('hard_victory');
+        }
+        break;
+      }
+    }
+
+    const perfectedChanged = nextPerfected !== prev.perfectedCoinStages;
+    const relicsChanged = nextFoundRelics !== prev.foundRelics;
+    if (newlyUnlocked.length > 0 || perfectedChanged || relicsChanged) {
+      const nextState: AchievementState = {
+        unlocked: nextUnlocked,
+        perfectedCoinStages: nextPerfected,
+        foundRelics: nextFoundRelics,
+      };
+      achievementsRef.current = nextState;
+      setAchievements(nextState);
+      saveAchievementState(nextState);
+    }
+
+    if (newlyUnlocked.length > 0) {
+      sound.playAchievement();
+      setToastQueue((q) => [...q, ...newlyUnlocked]);
+      setStageNewBadges((curr) => {
+        const existingIds = new Set(curr.map((b) => b.id));
+        const uniqueNew = newlyUnlocked.filter((b) => !existingIds.has(b.id));
+        return uniqueNew.length > 0 ? [...curr, ...uniqueNew] : curr;
+      });
+    }
+  }, []);
+
+  const handleResetAchievements = useCallback(() => {
+    achievementsRef.current = EMPTY_ACHIEVEMENT_STATE;
+    setAchievements(EMPTY_ACHIEVEMENT_STATE);
+    saveAchievementState(EMPTY_ACHIEVEMENT_STATE);
+    setSelectedArmor('crimson');
+    setStageNewBadges([]);
+    setToastQueue([]);
+  }, []);
 
   const handleEngineReady = useCallback((engine: GameEngine) => {
     engineRef.current = engine;
@@ -181,6 +551,7 @@ export default function App() {
 
   const handlePauseShortcut = useCallback(() => {
     if (activeModal) {
+      setListeningAction(null);
       setActiveModal(null);
       return;
     }
@@ -192,17 +563,34 @@ export default function App() {
     engineRef.current?.restartStage();
   }, []);
 
-  const handlePrimaryHeaderAction = () => {
+  const launchSelectedMode = (modeOverride?: GameMode) => {
+    const mode = modeOverride ?? selectedMode;
     setActiveModal(null);
-    if (hud.state === 'PLAYING' || hud.state === 'PAUSED') {
-      engineRef.current?.togglePause();
+    setStageNewBadges([]);
+    setLastBossRushPrevBest(null);
+    if (mode === 'boss_rush') {
+      engineRef.current?.startBossRush();
+    } else if (mode === 'endless') {
+      if (!isEndlessUnlocked) return;
+      engineRef.current?.startEndlessTower();
     } else {
       engineRef.current?.startNewGame(0);
     }
   };
 
+  const handlePrimaryHeaderAction = () => {
+    setActiveModal(null);
+    if (hud.state === 'PLAYING' || hud.state === 'PAUSED') {
+      engineRef.current?.togglePause();
+    } else {
+      launchSelectedMode();
+    }
+  };
+
   const handleStartStage = (index: number) => {
     setActiveModal(null);
+    setStageNewBadges([]);
+    setSelectedMode('campaign');
     engineRef.current?.startNewGame(index);
   };
 
@@ -214,6 +602,7 @@ export default function App() {
       right: Boolean(touchInputRef.current.right),
       jump: Boolean(touchInputRef.current.jump),
       attack: Boolean(touchInputRef.current.attack),
+      dash: Boolean(touchInputRef.current.dash),
     });
   };
 
@@ -267,6 +656,12 @@ export default function App() {
             Stages
           </button>
           <button
+            onClick={() => setActiveModal('badges')}
+            className="hover:text-[#f3f0e6] transition-colors whitespace-nowrap shrink-0"
+          >
+            Badges
+          </button>
+          <button
             onClick={() => setActiveModal('controls')}
             className="hover:text-[#f3f0e6] transition-colors whitespace-nowrap shrink-0"
           >
@@ -290,19 +685,48 @@ export default function App() {
         <section className="w-full max-w-[960px] bg-[#1e2436] border-[3px] border-[#f3f0e6] shadow-[0_8px_0_#0b0e17] overflow-hidden">
           {/* Unobtrusive Top HUD Bar (outside play field so nothing obscures gameplay) */}
           <div className="px-3 sm:px-5 py-2.5 bg-[#121622] border-b-2 border-[#f3f0e6]/25 flex flex-wrap items-center justify-between gap-x-5 gap-y-1.5 text-[11px] sm:text-xs font-pixel tabular-nums">
-            {/* HP Hearts */}
-            <div className="flex items-center gap-2" aria-label={`Health ${hud.hp} of ${hud.maxHp}`}>
-              <span className="text-[#9fa9c2] text-[10px]">HP</span>
-              <div className="flex items-center gap-1">
-                {Array.from({ length: hud.maxHp }).map((_, i) => (
+            {/* HP Hearts & Active Power-Ups */}
+            <div className="flex items-center gap-3" aria-label={`Health ${hud.hp} of ${hud.maxHp}`}>
+              <div className="flex items-center gap-2">
+                <span className="text-[#9fa9c2] text-[10px]">HP</span>
+                <div className="flex items-center gap-1">
+                  {Array.from({ length: hud.maxHp }).map((_, i) => (
+                    <span
+                      key={i}
+                      className={`inline-block w-3 h-3 sm:w-3.5 sm:h-3.5 border border-[#181425] ${
+                        i < hud.hp ? 'bg-[#e43b44] shadow-[inset_1px_1px_0_#ff99a1]' : 'bg-[#2c3348]'
+                      }`}
+                    />
+                  ))}
+                </div>
+              </div>
+              {hud.hasShield && (
+                <div className="flex items-center gap-1 text-[#64e3ff] text-[10px]" title="Aegis Shield active">
+                  <span className="inline-block w-2.5 h-2.5 bg-[#64e3ff] border border-[#1e469e]" />
+                  <span>SHD</span>
+                </div>
+              )}
+              {hud.fireballCharges > 0 && (
+                <div className="flex items-center gap-1 text-[#ff9f40] text-[10px]" title="Fireball charges">
+                  <span className="inline-block w-2.5 h-2.5 bg-[#ff5e3a] border border-[#fee761]" />
+                  <span>x{hud.fireballCharges}</span>
+                </div>
+              )}
+              {isPlayingOrPaused && (
+                <div
+                  className={`hidden sm:flex items-center gap-1 text-[10px] ${
+                    hud.dashCooldownPct >= 1 ? 'text-[#7ce8ff]' : 'text-[#6e7994]'
+                  }`}
+                  title="Dash Dodge readiness"
+                >
                   <span
-                    key={i}
-                    className={`inline-block w-3 h-3 sm:w-3.5 sm:h-3.5 border border-[#181425] ${
-                      i < hud.hp ? 'bg-[#e43b44] shadow-[inset_1px_1px_0_#ff99a1]' : 'bg-[#2c3348]'
+                    className={`inline-block w-2 h-2 border border-[#181425] ${
+                      hud.dashCooldownPct >= 1 ? 'bg-[#64e3ff]' : 'bg-[#2c3348]'
                     }`}
                   />
-                ))}
-              </div>
+                  <span>DSH</span>
+                </div>
+              )}
             </div>
 
             {/* Center Telemetry */}
@@ -316,15 +740,21 @@ export default function App() {
               </div>
 
               <div className="hidden sm:flex items-center gap-2 text-[#cbd2e1]">
-                <span className="text-[#6e7994]">STG</span>
+                <span className="text-[#6e7994]">
+                  {hud.mode === 'endless' ? 'FLR' : hud.mode === 'boss_rush' ? 'RUSH' : 'STG'}
+                </span>
                 <span>
-                  {hud.stageIndex + 1}/{hud.stageCount}
+                  {hud.mode === 'endless'
+                    ? hud.endlessFloor
+                    : hud.mode === 'boss_rush'
+                      ? `${hud.bossRushRound}/${hud.bossRushTotal}`
+                      : `${hud.stageIndex + 1}/${hud.stageCount}`}
                 </span>
               </div>
 
               <div className="flex items-center gap-2 text-[#cbd2e1]">
                 <span className="text-[#6e7994]">TIME</span>
-                <span>{formatTime(hud.stageTime)}</span>
+                <span>{formatTime(hud.mode === 'campaign' ? hud.stageTime : hud.totalTime)}</span>
               </div>
             </div>
 
@@ -346,8 +776,13 @@ export default function App() {
             <GameCanvas
               onEngineReady={handleEngineReady}
               onHudUpdate={handleHudUpdate}
+              onMilestone={handleMilestone}
+              onGamepadChange={setGamepadName}
               initialHighScore={initialProgress.current.highScore}
               difficulty={difficulty}
+              armorId={selectedArmor}
+              keyBindings={keyBindings}
+              suspendKeyboard={Boolean(listeningAction)}
               scanlines={scanlines}
               onTogglePauseShortcut={handlePauseShortcut}
               onRestartShortcut={handleRestartShortcut}
@@ -355,11 +790,34 @@ export default function App() {
               externalInputRef={touchInputRef}
             />
 
+            {/* Live Achievement Unlock Toast (non-blocking) */}
+            {toastQueue.length > 0 && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-3.5 py-2 bg-[#121622]/95 border-2 border-[#fee761] shadow-[0_4px_0_#0b0e17] max-w-[92%]"
+              >
+                <BadgeIcon
+                  icon={toastQueue[0].icon}
+                  accent={toastQueue[0].accent}
+                  unlocked
+                  size={22}
+                />
+                <div className="min-w-0">
+                  <div className="font-pixel text-[8px] text-[#fee761]">Badge Unlocked</div>
+                  <div className="mt-0.5 text-xs font-semibold text-[#f3f0e6] truncate">
+                    {toastQueue[0].title}{' '}
+                    <span className="text-[#7ee072] font-normal">+{toastQueue[0].points} pts</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Boss Health Bar inside bottom edge only during boss fight */}
             {hud.bossActive && hud.bossMaxHp > 0 && (
               <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 w-[72%] max-w-[420px] bg-[#141824]/90 border-2 border-[#f3f0e6] px-3 py-1.5">
                 <div className="flex items-center justify-between font-pixel text-[9px] text-[#fee761] mb-1">
-                  <span>Crown Golem</span>
+                  <span>{hud.bossName}</span>
                   <span>
                     {hud.bossHp}/{hud.bossMaxHp}
                   </span>
@@ -380,69 +838,160 @@ export default function App() {
               </div>
             )}
 
-            {/* Stage Name micro-banner on opening seconds */}
+            {/* Stage / Floor / Round micro-banner on opening seconds */}
             {hud.state === 'PLAYING' && hud.stageTime < 2.2 && (
               <div className="pointer-events-none absolute top-3 left-3 font-pixel text-[10px] sm:text-[11px] text-[#fffdf7] drop-shadow-[2px_2px_0_#181425]">
-                Stage {hud.stageIndex + 1} · {hud.stageName}
+                {hud.mode === 'endless'
+                  ? `Tower Floor ${hud.endlessFloor} · ${hud.stageName}`
+                  : hud.mode === 'boss_rush'
+                    ? `Boss Rush ${hud.bossRushRound}/${hud.bossRushTotal} · ${hud.stageName}`
+                    : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
               </div>
             )}
 
+            {/* Toggleable Speedrun Split Timer */}
+            {hud.state === 'PLAYING' && speedrunTimer && hud.stageTime >= 2.2 && (() => {
+              const displayTime = hud.mode === 'boss_rush' ? hud.totalTime : hud.stageTime;
+              const pb =
+                hud.mode === 'campaign'
+                  ? stageRecords[hud.stageIndex]?.bestTime
+                  : hud.mode === 'boss_rush'
+                    ? bossRushBestTime ?? undefined
+                    : undefined;
+              const delta = pb !== undefined ? displayTime - pb : null;
+              return (
+                <div className="pointer-events-none absolute top-2.5 left-3 font-pixel text-[9px] sm:text-[10px] tabular-nums drop-shadow-[2px_2px_0_#181425] flex items-center gap-2">
+                  <span className="text-[#fffdf7]">{formatSpeedTime(displayTime)}</span>
+                  {pb !== undefined && (
+                    <>
+                      <span className="text-[#cbd2e1]">PB {formatSpeedTime(pb)}</span>
+                      {delta !== null && (
+                        <span className={delta <= 0 ? 'text-[#7ee072]' : 'text-[#ff9f40]'}>
+                          {delta <= 0 ? `${delta.toFixed(1)}s` : `+${delta.toFixed(1)}s`}
+                        </span>
+                      )}
+                    </>
+                  )}
+                  {hud.mode === 'endless' && bestEndlessFloor > 0 && (
+                    <span className="text-[#7ee072]">Best F{bestEndlessFloor}</span>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* TITLE OVERLAY (live sunlit game world animates behind!) */}
             {hud.state === 'TITLE_MENU' && !activeModal && (
-              <div className="absolute inset-0 bg-gradient-to-b from-[#141824]/45 via-[#141824]/30 to-[#141824]/65 flex flex-col items-center justify-center px-6 text-center">
+              <div className="absolute inset-0 bg-gradient-to-b from-[#141824]/45 via-[#141824]/30 to-[#141824]/65 flex flex-col items-center justify-center px-4 sm:px-6 text-center">
                 <h1 className="font-pixel text-2xl sm:text-4xl md:text-5xl text-[#fee761] drop-shadow-[4px_4px_0_#181425] leading-snug tracking-wide text-balance">
                   Ember Knight
                 </h1>
-                <p className="mt-3 text-sm sm:text-base font-medium text-[#f4f0e8] drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)] max-w-md">
-                  Four pixel worlds. Tight jumps, sword slashes, and classic 8-bit chiptunes.
+                <p className="mt-2 text-xs sm:text-sm font-medium text-[#f4f0e8] drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)] max-w-md">
+                  Four pixel worlds, boss rush gauntlet, dash i-frames, and 8-bit chiptunes.
                 </p>
 
-                {/* Difficulty selector */}
-                <div className="mt-5 flex items-center gap-1 p-1 bg-[#141824]/85 border-2 border-[#f3f0e6]/70">
-                  <button
-                    onClick={() => {
-                      sound.unlock();
-                      sound.playSelect();
-                      setDifficulty('normal');
-                    }}
-                    className={`pixel-button px-3.5 py-2 text-[10px] whitespace-nowrap shrink-0 ${
-                      difficulty === 'normal'
-                        ? 'bg-[#fee761] text-[#181425]'
-                        : 'text-[#cbd2e1] hover:text-[#ffffff]'
-                    }`}
-                  >
-                    Normal · 3 HP
-                  </button>
-                  <button
-                    onClick={() => {
-                      sound.unlock();
-                      sound.playSelect();
-                      setDifficulty('hard');
-                    }}
-                    className={`pixel-button px-3.5 py-2 text-[10px] whitespace-nowrap shrink-0 ${
-                      difficulty === 'hard'
-                        ? 'bg-[#e0523d] text-[#fffdf7]'
-                        : 'text-[#cbd2e1] hover:text-[#ffffff]'
-                    }`}
-                  >
-                    Hard · 2x Pts
-                  </button>
+                {/* Mode & Difficulty selectors */}
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  <div className="flex items-center gap-1 p-1 bg-[#141824]/85 border-2 border-[#f3f0e6]/70">
+                    {(
+                      [
+                        { id: 'campaign', label: 'Campaign' },
+                        { id: 'boss_rush', label: 'Boss Rush' },
+                        { id: 'endless', label: 'Endless Tower' },
+                      ] as const
+                    ).map((m) => {
+                      const locked = m.id === 'endless' && !isEndlessUnlocked;
+                      return (
+                        <button
+                          key={m.id}
+                          onClick={() => {
+                            if (locked) return;
+                            sound.unlock();
+                            sound.playSelect();
+                            setSelectedMode(m.id);
+                          }}
+                          disabled={locked}
+                          title={locked ? 'Beat Stage 4 to unlock Endless Tower' : m.label}
+                          className={`pixel-button inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0 ${
+                            selectedMode === m.id
+                              ? 'bg-[#fee761] text-[#181425]'
+                              : locked
+                                ? 'text-[#6e7994] opacity-70 cursor-not-allowed'
+                                : 'text-[#cbd2e1] hover:text-[#ffffff]'
+                          }`}
+                        >
+                          {locked && <Lock className="w-2.5 h-2.5" />}
+                          <span>{m.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-1 p-1 bg-[#141824]/85 border-2 border-[#f3f0e6]/70">
+                    <button
+                      onClick={() => {
+                        sound.unlock();
+                        sound.playSelect();
+                        setDifficulty('normal');
+                      }}
+                      className={`pixel-button px-2.5 py-1.5 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0 ${
+                        difficulty === 'normal'
+                          ? 'bg-[#fee761] text-[#181425]'
+                          : 'text-[#cbd2e1] hover:text-[#ffffff]'
+                      }`}
+                    >
+                      Normal
+                    </button>
+                    <button
+                      onClick={() => {
+                        sound.unlock();
+                        sound.playSelect();
+                        setDifficulty('hard');
+                      }}
+                      className={`pixel-button px-2.5 py-1.5 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0 ${
+                        difficulty === 'hard'
+                          ? 'bg-[#e0523d] text-[#fffdf7]'
+                          : 'text-[#cbd2e1] hover:text-[#ffffff]'
+                      }`}
+                    >
+                      Hard 2x
+                    </button>
+                  </div>
                 </div>
 
                 {/* Primary Start CTA */}
                 <button
-                  onClick={() => engineRef.current?.startNewGame(0)}
-                  className="pixel-button mt-5 px-8 py-3.5 text-xs sm:text-sm bg-[#e0523d] hover:bg-[#f0644e] text-[#fffdf7] border-[3px] border-[#fffdf7] shadow-[0_5px_0_#7d2219] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#fee761]"
+                  onClick={() => launchSelectedMode()}
+                  className="pixel-button mt-4 px-8 py-3 text-xs sm:text-sm bg-[#e0523d] hover:bg-[#f0644e] text-[#fffdf7] border-[3px] border-[#fffdf7] shadow-[0_5px_0_#7d2219] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#fee761]"
                 >
-                  Start Game
+                  {selectedMode === 'boss_rush'
+                    ? 'Start Boss Rush'
+                    : selectedMode === 'endless'
+                      ? 'Climb Endless Tower'
+                      : 'Start Game'}
                 </button>
 
-                <div className="mt-4 flex items-center gap-3 text-xs text-[#f4f0e8]/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+                <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2.5 text-xs text-[#f4f0e8]/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
                   <span>High Score: {hud.highScore.toLocaleString()}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    Badges: {Object.keys(achievements.unlocked).length}/{ACHIEVEMENTS.length}
+                  </span>
                   {bestTime !== null && (
                     <>
                       <span aria-hidden="true">·</span>
                       <span>Best Clear: {formatTime(bestTime)}</span>
+                    </>
+                  )}
+                  {bossRushBestTime !== null && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>Rush PB: {formatSpeedTime(bossRushBestTime)}</span>
+                    </>
+                  )}
+                  {bestEndlessFloor > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>Tower Best: F{bestEndlessFloor}</span>
                     </>
                   )}
                 </div>
@@ -456,7 +1005,11 @@ export default function App() {
                   Paused
                 </h2>
                 <p className="mt-2 text-sm text-[#cbd2e1]">
-                  Stage {hud.stageIndex + 1} · {hud.stageName}
+                  {hud.mode === 'endless'
+                    ? `Endless Tower · Floor ${hud.endlessFloor}`
+                    : hud.mode === 'boss_rush'
+                      ? `Boss Rush · Round ${hud.bossRushRound}/${hud.bossRushTotal}`
+                      : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
                 </p>
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                   <button
@@ -489,10 +1042,16 @@ export default function App() {
                   {hud.stageName}
                 </h2>
 
-                <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 w-full max-w-[500px] text-left bg-[#1e2436] border-2 border-[#f3f0e6]/70 p-4 tabular-nums">
+                <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 w-full max-w-[520px] text-left bg-[#1e2436] border-2 border-[#f3f0e6]/70 p-4 tabular-nums">
                   <div>
                     <div className="text-[11px] text-[#9fa9c2]">Rank</div>
                     <div className="font-pixel text-xl text-[#fee761] mt-1">{hud.clearRank}</div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[#9fa9c2]">Time</div>
+                    <div className="font-pixel text-xs text-[#f3f0e6] mt-2">
+                      {formatSpeedTime(hud.stageTime)}
+                    </div>
                   </div>
                   <div>
                     <div className="text-[11px] text-[#9fa9c2]">Coins</div>
@@ -501,18 +1060,46 @@ export default function App() {
                     </div>
                   </div>
                   <div>
-                    <div className="text-[11px] text-[#9fa9c2]">Time Bonus</div>
-                    <div className="font-pixel text-sm text-[#7ee072] mt-2">+{hud.timeBonus}</div>
-                  </div>
-                  <div>
                     <div className="text-[11px] text-[#9fa9c2]">Score</div>
                     <div className="font-pixel text-sm text-[#f3f0e6] mt-2">{hud.score}</div>
                   </div>
                 </div>
 
+                {lastStagePrevBest &&
+                  lastStagePrevBest.stageIndex === hud.stageIndex &&
+                  (lastStagePrevBest.prevBest === null ||
+                    lastStagePrevBest.newTime < lastStagePrevBest.prevBest) && (
+                    <div className="mt-2.5 text-xs text-[#7ee072] tabular-nums">
+                      {lastStagePrevBest.prevBest === null
+                        ? 'Personal Best Recorded'
+                        : `New Best Time! -${(lastStagePrevBest.prevBest - lastStagePrevBest.newTime).toFixed(2)}s`}
+                    </div>
+                  )}
+
+                {hud.relicFoundInStage && (
+                  <div className="mt-1.5 text-xs text-[#7ce8ff]">
+                    Relic found: {LEVELS[hud.stageIndex].relicName}
+                  </div>
+                )}
+
+                {stageNewBadges.length > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs text-[#fee761]">
+                    <span className="text-[#9fa9c2]">Earned:</span>
+                    {stageNewBadges.map((b, i) => (
+                      <React.Fragment key={b.id}>
+                        {i > 0 && <span aria-hidden="true" className="text-[#6e7994]">·</span>}
+                        <span className="font-medium">{b.title}</span>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                )}
+
                 <button
-                  onClick={() => engineRef.current?.nextStage()}
-                  className="pixel-button mt-6 px-7 py-3 text-xs bg-[#e0523d] hover:bg-[#f0644e] text-[#fffdf7] border-2 border-[#fffdf7] shadow-[0_4px_0_#7d2219] whitespace-nowrap shrink-0"
+                  onClick={() => {
+                    setStageNewBadges([]);
+                    engineRef.current?.nextStage();
+                  }}
+                  className="pixel-button mt-5 px-7 py-3 text-xs bg-[#e0523d] hover:bg-[#f0644e] text-[#fffdf7] border-2 border-[#fffdf7] shadow-[0_4px_0_#7d2219] whitespace-nowrap shrink-0"
                 >
                   Next Stage
                 </button>
@@ -523,10 +1110,14 @@ export default function App() {
             {hud.state === 'GAME_OVER' && (
               <div className="absolute inset-0 bg-[#141824]/86 flex flex-col items-center justify-center px-6 text-center">
                 <h2 className="font-pixel text-2xl sm:text-4xl text-[#ff6e4a] drop-shadow-[3px_3px_0_#0b0e17]">
-                  Game Over
+                  {hud.mode === 'endless' ? 'Tower Run Ended' : 'Game Over'}
                 </h2>
                 <p className="mt-2 text-sm text-[#cbd2e1]">
-                  Stage {hud.stageIndex + 1} · {hud.stageName}
+                  {hud.mode === 'endless'
+                    ? `Reached Floor ${hud.endlessFloor} · Best Floor ${bestEndlessFloor}`
+                    : hud.mode === 'boss_rush'
+                      ? `Boss Rush · Defeated at Round ${hud.bossRushRound}/${hud.bossRushTotal}`
+                      : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
                 </p>
 
                 <div className="mt-5 flex items-center gap-6 bg-[#1e2436] border-2 border-[#f3f0e6]/60 px-6 py-3.5 tabular-nums">
@@ -536,8 +1127,12 @@ export default function App() {
                   </div>
                   <div className="h-8 w-px bg-[#f3f0e6]/20" />
                   <div>
-                    <div className="text-[11px] text-[#9fa9c2]">High Score</div>
-                    <div className="font-pixel text-base text-[#fee761] mt-1">{hud.highScore}</div>
+                    <div className="text-[11px] text-[#9fa9c2]">
+                      {hud.mode === 'endless' ? 'Best Floor' : 'High Score'}
+                    </div>
+                    <div className="font-pixel text-base text-[#fee761] mt-1">
+                      {hud.mode === 'endless' ? `F${bestEndlessFloor}` : hud.highScore}
+                    </div>
                   </div>
                 </div>
 
@@ -561,9 +1156,11 @@ export default function App() {
             {/* VICTORY OVERLAY */}
             {hud.state === 'VICTORY' && (
               <div className="absolute inset-0 bg-[#141824]/70 flex flex-col items-center justify-center px-6 text-center">
-                <span className="font-pixel text-[11px] text-[#fee761]">Citadel Conquered</span>
+                <span className="font-pixel text-[11px] text-[#fee761]">
+                  {hud.mode === 'boss_rush' ? 'All 4 Guardians Defeated' : 'Citadel Conquered'}
+                </span>
                 <h2 className="mt-2 font-pixel text-2xl sm:text-4xl text-[#fffdf7] drop-shadow-[4px_4px_0_#9e2835]">
-                  Victory
+                  {hud.mode === 'boss_rush' ? 'Gauntlet Clear' : 'Victory'}
                 </h2>
 
                 <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 w-full max-w-[520px] bg-[#1e2436]/95 border-2 border-[#fee761] p-4 tabular-nums">
@@ -573,7 +1170,7 @@ export default function App() {
                   </div>
                   <div>
                     <div className="text-[11px] text-[#9fa9c2]">Total Time</div>
-                    <div className="font-pixel text-sm text-[#f3f0e6] mt-1.5">{formatTime(hud.totalTime)}</div>
+                    <div className="font-pixel text-xs text-[#f3f0e6] mt-2">{formatSpeedTime(hud.totalTime)}</div>
                   </div>
                   <div>
                     <div className="text-[11px] text-[#9fa9c2]">Best Combo</div>
@@ -585,12 +1182,53 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                {hud.mode === 'boss_rush' &&
+                  lastBossRushPrevBest &&
+                  (lastBossRushPrevBest.prevBest === null ||
+                    lastBossRushPrevBest.newTime < lastBossRushPrevBest.prevBest) && (
+                    <div className="mt-2.5 text-xs text-[#7ee072] tabular-nums">
+                      {lastBossRushPrevBest.prevBest === null
+                        ? 'Boss Rush Personal Best Recorded'
+                        : `New Boss Rush Best! -${(lastBossRushPrevBest.prevBest - lastBossRushPrevBest.newTime).toFixed(2)}s`}
+                    </div>
+                  )}
+
+                {hud.mode === 'campaign' &&
+                  lastStagePrevBest &&
+                  lastStagePrevBest.stageIndex === hud.stageIndex &&
+                  (lastStagePrevBest.prevBest === null ||
+                    lastStagePrevBest.newTime < lastStagePrevBest.prevBest) && (
+                    <div className="mt-2.5 text-xs text-[#7ee072] tabular-nums">
+                      {lastStagePrevBest.prevBest === null
+                        ? `Stage 4 Time: ${formatSpeedTime(hud.stageTime)}`
+                        : `New Stage 4 Best! -${(lastStagePrevBest.prevBest - lastStagePrevBest.newTime).toFixed(2)}s`}
+                    </div>
+                  )}
+
+                {stageNewBadges.length > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs text-[#fee761]">
+                    <span className="text-[#cbd2e1]">Badges Earned:</span>
+                    {stageNewBadges.map((b, i) => (
+                      <React.Fragment key={b.id}>
+                        {i > 0 && <span aria-hidden="true" className="text-[#9fa9c2]">·</span>}
+                        <span className="font-medium">{b.title}</span>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
                   <button
-                    onClick={() => engineRef.current?.startNewGame(0)}
+                    onClick={() => launchSelectedMode(hud.mode)}
                     className="pixel-button px-7 py-3 text-xs bg-[#e0523d] hover:bg-[#f0644e] text-[#fffdf7] border-2 border-[#fffdf7] shadow-[0_4px_0_#7d2219] whitespace-nowrap shrink-0"
                   >
                     Play Again
+                  </button>
+                  <button
+                    onClick={() => setActiveModal('badges')}
+                    className="pixel-button px-5 py-3 text-xs bg-[#2f3854] hover:bg-[#3e4a6e] text-[#fee761] border-2 border-[#fee761]/80 shadow-[0_4px_0_#111524] whitespace-nowrap shrink-0"
+                  >
+                    Badges
                   </button>
                   <button
                     onClick={() => engineRef.current?.returnToTitle()}
@@ -617,57 +1255,185 @@ export default function App() {
                     </button>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {LEVELS.map((lvl, idx) => (
-                      <button
-                        key={lvl.id}
-                        onClick={() => handleStartStage(idx)}
-                        className="text-left p-4 bg-[#1e2436] hover:bg-[#29324a] border-2 border-[#f3f0e6]/70 transition-colors focus-visible:outline-2 focus-visible:outline-[#fee761]"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-pixel text-[11px] text-[#fee761]">Stage {idx + 1}</span>
-                          <span className="text-[11px] text-[#9fa9c2]">Par {lvl.parTime}s</span>
-                        </div>
-                        <div className="mt-2 font-semibold text-base text-[#f3f0e6]">{lvl.name}</div>
-                        <div className="text-xs text-[#9fa9c2] mt-0.5">{lvl.subtitle}</div>
-                      </button>
-                    ))}
+                    {LEVELS.map((lvl, idx) => {
+                      const rec = stageRecords[idx];
+                      const relicFound = achievements.foundRelics.includes(idx);
+                      return (
+                        <button
+                          key={lvl.id}
+                          onClick={() => handleStartStage(idx)}
+                          className="text-left p-4 bg-[#1e2436] hover:bg-[#29324a] border-2 border-[#f3f0e6]/70 transition-colors focus-visible:outline-2 focus-visible:outline-[#fee761]"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-pixel text-[11px] text-[#fee761]">Stage {idx + 1}</span>
+                            <span className="text-[11px] text-[#9fa9c2]">Par {lvl.parTime}s</span>
+                          </div>
+                          <div className="mt-2 font-semibold text-base text-[#f3f0e6]">{lvl.name}</div>
+                          <div className="text-xs text-[#9fa9c2] mt-0.5">{lvl.subtitle}</div>
+                          <div className="mt-2 pt-2 border-t border-[#f3f0e6]/12 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+                            <span className={rec ? 'text-[#7ee072]' : 'text-[#6e7994]'}>
+                              {rec ? `Best ${formatSpeedTime(rec.bestTime)}` : 'No PB yet'}
+                            </span>
+                            {rec && (
+                              <>
+                                <span aria-hidden="true" className="text-[#6e7994]">·</span>
+                                <span className="text-[#cbd2e1]">{rec.bestScore.toLocaleString()} pts</span>
+                              </>
+                            )}
+                            <span aria-hidden="true" className="text-[#6e7994]">·</span>
+                            <span className={relicFound ? 'text-[#7ce8ff]' : 'text-[#6e7994]'}>
+                              {relicFound ? 'Relic Found' : 'Relic Hidden'}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Special Modes row: Boss Rush & Endless Tower */}
+                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      onClick={() => {
+                        setSelectedMode('boss_rush');
+                        launchSelectedMode('boss_rush');
+                      }}
+                      className="text-left p-3.5 bg-[#1a2030] hover:bg-[#262f47] border-2 border-[#fee761]/55 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-pixel text-[11px] text-[#fee761]">Boss Rush</span>
+                        <span className="text-[11px] text-[#9fa9c2] tabular-nums">
+                          {bossRushBestTime !== null ? `Best ${formatSpeedTime(bossRushBestTime)}` : '4 Guardians'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-[#cbd2e1] mt-1">
+                        Fight all four guardians back-to-back on a single timer.
+                      </div>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        if (!isEndlessUnlocked) return;
+                        setSelectedMode('endless');
+                        launchSelectedMode('endless');
+                      }}
+                      disabled={!isEndlessUnlocked}
+                      className={`text-left p-3.5 border-2 transition-colors ${
+                        isEndlessUnlocked
+                          ? 'bg-[#1a2030] hover:bg-[#262f47] border-[#7ce8ff]/55'
+                          : 'bg-[#171c2b] border-[#f3f0e6]/15 opacity-65 cursor-not-allowed'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-pixel text-[11px] text-[#7ce8ff]">
+                          {!isEndlessUnlocked && <Lock className="w-3 h-3" />}
+                          <span>Endless Tower</span>
+                        </span>
+                        <span className="text-[11px] text-[#9fa9c2] tabular-nums">
+                          {isEndlessUnlocked
+                            ? bestEndlessFloor > 0
+                              ? `Best Floor ${bestEndlessFloor}`
+                              : 'Unlocked'
+                            : 'Beat Stage 4'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-[#cbd2e1] mt-1">
+                        {isEndlessUnlocked
+                          ? 'Procedural ascent with bosses every 5th floor.'
+                          : 'Clear Citadel Keep (Stage 4) to unlock endless climbing.'}
+                      </div>
+                    </button>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* Modal: Controls Reference */}
+            {/* Modal: Badges Trophy Cabinet */}
+            {activeModal === 'badges' && (
+              <BadgesModal
+                state={achievements}
+                selectedArmor={selectedArmor}
+                onSelectArmor={(id) => {
+                  sound.unlock();
+                  sound.playSelect();
+                  setSelectedArmor(id);
+                }}
+                onClose={() => setActiveModal(null)}
+                onReset={handleResetAchievements}
+              />
+            )}
+
+            {/* Modal: Controls & Key Remapping */}
             {activeModal === 'controls' && (
-              <div className="absolute inset-0 bg-[#141824]/92 flex flex-col items-center justify-center p-5 sm:p-8">
-                <div className="w-full max-w-[460px]">
-                  <div className="flex items-center justify-between mb-4">
-                    <h2 className="font-pixel text-base sm:text-lg text-[#fee761]">Controls</h2>
+              <div className="absolute inset-0 bg-[#141824]/94 flex flex-col items-center justify-center p-4 sm:p-6">
+                <div className="w-full max-w-[500px]">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-3">
+                      <h2 className="font-pixel text-base sm:text-lg text-[#fee761]">Controls</h2>
+                      <span className="inline-flex items-center gap-1.5 text-[11px] text-[#cbd2e1]">
+                        <Gamepad2
+                          className={`w-3.5 h-3.5 ${gamepadName ? 'text-[#7ee072]' : 'text-[#6e7994]'}`}
+                        />
+                        <span>{gamepadName ? 'Pad Connected' : 'No Gamepad'}</span>
+                      </span>
+                    </div>
                     <button
-                      onClick={() => setActiveModal(null)}
+                      onClick={() => {
+                        setListeningAction(null);
+                        setActiveModal(null);
+                      }}
                       aria-label="Close controls"
                       className="p-2 text-[#cbd2e1] hover:text-[#ffffff] border border-[#f3f0e6]/25"
                     >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
-                  <div className="divide-y divide-[#f3f0e6]/15 border-2 border-[#f3f0e6]/50 bg-[#1e2436] text-sm">
-                    {[
-                      ['Move Left / Right', 'Arrow Keys or A / D'],
-                      ['Jump (hold for higher)', 'Space, W, Up, or Z'],
-                      ['Sword Slash / Break Crates', 'X, J, or Shift'],
-                      ['Pause / Resume', 'P or Esc'],
-                      ['Restart Stage', 'R'],
-                      ['Mute All Audio', 'M'],
-                    ].map(([action, keys]) => (
-                      <div key={action} className="px-4 py-2.5 flex items-center justify-between gap-4">
-                        <span className="text-[#cbd2e1]">{action}</span>
-                        <span className="font-pixel text-[10px] text-[#fee761] text-right">{keys}</span>
-                      </div>
-                    ))}
+
+                  <div className="divide-y divide-[#f3f0e6]/15 border-2 border-[#f3f0e6]/50 bg-[#1e2436] text-xs sm:text-sm">
+                    {(
+                      [
+                        { action: 'left', label: 'Move Left', pad: 'D-Pad / Stick Left' },
+                        { action: 'right', label: 'Move Right', pad: 'D-Pad / Stick Right' },
+                        { action: 'jump', label: 'Jump (hold higher)', pad: 'A / Cross' },
+                        { action: 'attack', label: 'Slash / Fireball', pad: 'X / Square' },
+                        { action: 'dash', label: 'Dash Dodge (i-frames)', pad: 'B / Circle / RB' },
+                      ] as const
+                    ).map((row) => {
+                      const listening = listeningAction === row.action;
+                      return (
+                        <div key={row.action} className="px-3.5 py-2 flex items-center justify-between gap-3">
+                          <div>
+                            <div className="text-[#f3f0e6]">{row.label}</div>
+                            <div className="text-[10px] text-[#8c97b3]">Pad: {row.pad}</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setListeningAction(listening ? null : row.action)}
+                            className={`px-3 py-1.5 font-pixel text-[10px] border transition-colors whitespace-nowrap shrink-0 ${
+                              listening
+                                ? 'bg-[#fee761] text-[#181425] border-[#fffdf7]'
+                                : 'bg-[#141824] text-[#fee761] border-[#f3f0e6]/30 hover:border-[#fee761]'
+                            }`}
+                          >
+                            {listening ? 'Press key...' : formatKeyCode(keyBindings[row.action])}
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
-                  <p className="mt-3 text-xs text-[#9fa9c2]">
-                    Jump on enemies to bounce and chain combos. Slash fiery wisps and wooden crates for hidden gems and hearts.
-                  </p>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#9fa9c2]">
+                    <span>P / Esc Pause · R Restart · M Mute · Click a key to remap</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setListeningAction(null);
+                        setKeyBindings(DEFAULT_KEY_BINDINGS);
+                      }}
+                      className="text-[#cbd2e1] hover:text-[#fee761] transition-colors whitespace-nowrap shrink-0"
+                    >
+                      Reset Keys
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -676,13 +1442,13 @@ export default function App() {
           {/* Quiet Utility Bar below Canvas */}
           <div className="px-3 sm:px-5 py-2.5 bg-[#121622] border-t-2 border-[#f3f0e6]/25 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="text-[#9fa9c2] hidden sm:flex items-center gap-2">
-              <span>Arrows / WASD Move</span>
+              <span>{formatKeyCode(keyBindings.left)}/{formatKeyCode(keyBindings.right)} Move</span>
               <span aria-hidden="true">·</span>
-              <span>Space Jump</span>
+              <span>{formatKeyCode(keyBindings.jump)} Jump</span>
               <span aria-hidden="true">·</span>
-              <span>X / Shift Slash</span>
+              <span>{formatKeyCode(keyBindings.attack)} Slash</span>
               <span aria-hidden="true">·</span>
-              <span>R Restart</span>
+              <span>{formatKeyCode(keyBindings.dash)} Dash</span>
             </div>
 
             <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
@@ -707,6 +1473,16 @@ export default function App() {
 
               <div className="flex items-center gap-2">
                 <button
+                  onClick={() => setActiveModal('badges')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#fee761] bg-[#1e2436] hover:bg-[#2b344d] border border-[#fee761]/45 whitespace-nowrap shrink-0 transition-colors tabular-nums"
+                >
+                  <Award className="w-3.5 h-3.5" />
+                  <span>
+                    {Object.keys(achievements.unlocked).length}/{ACHIEVEMENTS.length}
+                  </span>
+                </button>
+
+                <button
                   onClick={toggleSfx}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium border whitespace-nowrap shrink-0 transition-colors ${
                     sfxMuted
@@ -728,6 +1504,17 @@ export default function App() {
                 >
                   <Music className="w-3.5 h-3.5" />
                   <span>Music {musicMuted ? 'Off' : 'On'}</span>
+                </button>
+
+                <button
+                  onClick={() => setSpeedrunTimer((t) => !t)}
+                  className={`inline-flex items-center px-2.5 py-1.5 text-[11px] font-medium border whitespace-nowrap shrink-0 transition-colors ${
+                    speedrunTimer
+                      ? 'text-[#7ce8ff] bg-[#1e2436] border-[#7ce8ff]/45'
+                      : 'text-[#7e89a6] bg-[#141824] border-[#f3f0e6]/15'
+                  }`}
+                >
+                  Timer {speedrunTimer ? 'On' : 'Off'}
                 </button>
 
                 <button
@@ -764,7 +1551,14 @@ export default function App() {
             </button>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <button
+              aria-label="Dash"
+              {...touchButtonProps('dash')}
+              className="w-12 h-14 flex items-center justify-center bg-[#289bb8] active:bg-[#3acbe8] border-2 border-[#fffdf7] shadow-[0_4px_0_#13556e] text-[#fffdf7]"
+            >
+              <Wind className="w-5 h-5" />
+            </button>
             <button
               aria-label="Slash"
               {...touchButtonProps('attack')}

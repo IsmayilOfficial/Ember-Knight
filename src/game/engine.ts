@@ -1,12 +1,15 @@
 import { sound } from './audio';
-import { LEVELS } from './levels';
-import { drawSprite } from './sprites';
+import { BOSS_RUSH_LEVELS, LEVELS, generateEndlessFloor } from './levels';
+import { ArmorPaletteId, drawBossSprite, drawSprite } from './sprites';
 import {
+  BossVariant,
   Checkpoint,
   Crate,
   Difficulty,
   Enemy,
   FloatingText,
+  GameMilestoneEvent,
+  GameMode,
   GameState,
   HudSnapshot,
   InputState,
@@ -15,6 +18,8 @@ import {
   Particle,
   Pickup,
   PickupKind,
+  Projectile,
+  SecretWall,
   Spring,
   TILE_SIZE,
   VIEW_HEIGHT,
@@ -42,6 +47,12 @@ interface Player {
   spawnY: number;
   onPlatform: MovingPlatform | null;
   dead: boolean;
+  hasShield: boolean;
+  fireballCharges: number;
+  dashTimer: number;
+  dashCooldown: number;
+  canAirDash: boolean;
+  dashEvadeAwardedThisDash: boolean;
 }
 
 interface Cloud {
@@ -70,13 +81,20 @@ const JUMP_VEL = -218;
 const SPRING_VEL = -305;
 const STOMP_VEL = -195;
 const MAX_FALL = 290;
+const DASH_DURATION = 0.16;
+const DASH_COOLDOWN = 0.55;
+const DASH_SPEED = 248;
 
 export class GameEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private onHudUpdate: (snapshot: HudSnapshot) => void;
+  private onMilestone?: (event: GameMilestoneEvent) => void;
 
   private state: GameState = 'TITLE_MENU';
+  private mode: GameMode = 'campaign';
+  private endlessFloor = 1;
+  private bossRushRound = 0;
   private difficulty: Difficulty = 'normal';
   private stageIndex = 0;
   private level: LevelDefinition = LEVELS[0];
@@ -90,6 +108,8 @@ export class GameEngine {
   private enemies: Enemy[] = [];
   private pickups: Pickup[] = [];
   private crates: Crate[] = [];
+  private secretWalls: SecretWall[] = [];
+  private projectiles: Projectile[] = [];
   private springs: Spring[] = [];
   private checkpoints: Checkpoint[] = [];
   private torches: Array<{ x: number; y: number; phase: number }> = [];
@@ -115,6 +135,13 @@ export class GameEngine {
   private timeBonus = 0;
   private clearRank = 'A';
   private checkpointReached = false;
+  private stageDamageTaken = 0;
+  private bossDamageTaken = 0;
+  private bossEngaged = false;
+  private cratesBrokenInRun = 0;
+  private allCoinsEmittedForStage = false;
+  private relicFoundInStage = false;
+  private armorId: ArmorPaletteId = 'crimson';
 
   private camX = 0;
   private camY = 12;
@@ -138,19 +165,27 @@ export class GameEngine {
     jumpPressed: false,
     attack: false,
     attackPressed: false,
+    dash: false,
+    dashPressed: false,
   };
 
   private titleAutoDir = 1;
   private titleJumpTimer = 1.6;
   private victoryFireworkTimer = 0;
 
-  constructor(canvas: HTMLCanvasElement, onHudUpdate: (snapshot: HudSnapshot) => void, initialHighScore = 0) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    onHudUpdate: (snapshot: HudSnapshot) => void,
+    initialHighScore = 0,
+    onMilestone?: (event: GameMilestoneEvent) => void,
+  ) {
     this.canvas = canvas;
     this.canvas.width = VIEW_WIDTH;
     this.canvas.height = VIEW_HEIGHT;
     this.ctx = canvas.getContext('2d', { alpha: false })!;
     this.ctx.imageSmoothingEnabled = false;
     this.onHudUpdate = onHudUpdate;
+    this.onMilestone = onMilestone;
     this.highScore = initialHighScore;
 
     this.initBackdropProps();
@@ -216,6 +251,9 @@ export class GameEngine {
     if (partial.attack && !this.input.attack) {
       this.input.attackPressed = true;
     }
+    if (partial.dash && !this.input.dash) {
+      this.input.dashPressed = true;
+    }
     Object.assign(this.input, partial);
   }
 
@@ -233,13 +271,56 @@ export class GameEngine {
     this.emitHud();
   }
 
+  public setArmor(armorId: ArmorPaletteId): void {
+    this.armorId = armorId;
+  }
+
   public startNewGame(startStage = 0): void {
     sound.unlock();
     sound.playSelect();
+    this.mode = 'campaign';
+    this.endlessFloor = 1;
+    this.bossRushRound = 0;
     this.score = 0;
     this.totalTime = 0;
     this.bestCombo = 0;
+    this.cratesBrokenInRun = 0;
     this.loadStage(startStage, false);
+    this.state = 'PLAYING';
+    sound.startMusic(this.level.theme.musicIndex);
+    this.emitHud();
+  }
+
+  public startBossRush(): void {
+    sound.unlock();
+    sound.playSelect();
+    this.mode = 'boss_rush';
+    this.bossRushRound = 0;
+    this.endlessFloor = 1;
+    this.score = 0;
+    this.totalTime = 0;
+    this.bestCombo = 0;
+    this.cratesBrokenInRun = 0;
+    this.stageIndex = 0;
+    this.loadLevelDefinition(BOSS_RUSH_LEVELS[0], false);
+    this.state = 'PLAYING';
+    sound.startMusic(this.level.theme.musicIndex);
+    this.emitHud();
+  }
+
+  public startEndlessTower(): void {
+    sound.unlock();
+    sound.playSelect();
+    this.mode = 'endless';
+    this.endlessFloor = 1;
+    this.bossRushRound = 0;
+    this.score = 0;
+    this.totalTime = 0;
+    this.bestCombo = 0;
+    this.cratesBrokenInRun = 0;
+    this.stageIndex = 0;
+    this.loadLevelDefinition(generateEndlessFloor(1), false);
+    this.onMilestone?.({ type: 'endless_floor_reached', floor: 1, score: 0 });
     this.state = 'PLAYING';
     sound.startMusic(this.level.theme.musicIndex);
     this.emitHud();
@@ -248,6 +329,14 @@ export class GameEngine {
   public nextStage(): void {
     sound.unlock();
     sound.playSelect();
+    if (this.mode === 'boss_rush') {
+      this.startBossRush();
+      return;
+    }
+    if (this.mode === 'endless') {
+      this.startEndlessTower();
+      return;
+    }
     if (this.stageIndex + 1 < LEVELS.length) {
       this.loadStage(this.stageIndex + 1, false);
       this.state = 'PLAYING';
@@ -262,6 +351,14 @@ export class GameEngine {
   public restartStage(): void {
     sound.unlock();
     sound.playSelect();
+    if (this.mode === 'boss_rush') {
+      this.startBossRush();
+      return;
+    }
+    if (this.mode === 'endless') {
+      this.startEndlessTower();
+      return;
+    }
     this.loadStage(this.stageIndex, false);
     this.state = 'PLAYING';
     sound.startMusic(this.level.theme.musicIndex);
@@ -285,6 +382,7 @@ export class GameEngine {
   public returnToTitle(): void {
     sound.stopMusic();
     sound.playSelect();
+    this.mode = 'campaign';
     this.state = 'TITLE_MENU';
     this.loadStage(0, true);
     this.emitHud();
@@ -296,7 +394,15 @@ export class GameEngine {
 
   private loadStage(index: number, isTitlePreview: boolean): void {
     this.stageIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
-    this.level = LEVELS[this.stageIndex];
+    this.loadLevelDefinition(LEVELS[this.stageIndex], isTitlePreview);
+  }
+
+  private loadLevelDefinition(
+    levelDef: LevelDefinition,
+    isTitlePreview: boolean,
+    preserveCarry?: { hp: number; hasShield: boolean; fireballCharges: number },
+  ): void {
+    this.level = levelDef;
     this.grid = this.level.grid.map((row) => row);
     this.levelRows = this.grid.length;
     this.levelCols = this.grid[0].length;
@@ -306,6 +412,8 @@ export class GameEngine {
     this.enemies = [];
     this.pickups = [];
     this.crates = [];
+    this.secretWalls = [];
+    this.projectiles = [];
     this.springs = [];
     this.checkpoints = [];
     this.torches = [];
@@ -321,6 +429,11 @@ export class GameEngine {
     this.comboTimer = 0;
     this.enemiesDefeated = 0;
     this.checkpointReached = false;
+    this.stageDamageTaken = 0;
+    this.bossDamageTaken = 0;
+    this.bossEngaged = false;
+    this.allCoinsEmittedForStage = false;
+    this.relicFoundInStage = false;
     this.hitstopTimer = 0;
     this.shakeTimer = 0;
 
@@ -385,6 +498,49 @@ export class GameEngine {
             });
             break;
           }
+          case 'D':
+            this.secretWalls.push({
+              id: this.nextId++,
+              tx,
+              ty,
+              x: px,
+              y: py,
+              broken: false,
+            });
+            break;
+          case 'A':
+            this.pickups.push({
+              id: this.nextId++,
+              kind: 'shield',
+              x: px + 2,
+              y: py + 2,
+              baseY: py + 2,
+              bobOffset: tx * 0.5,
+              collected: false,
+            });
+            break;
+          case 'F':
+            this.pickups.push({
+              id: this.nextId++,
+              kind: 'fireball',
+              x: px + 2,
+              y: py + 2,
+              baseY: py + 2,
+              bobOffset: tx * 0.7,
+              collected: false,
+            });
+            break;
+          case 'R':
+            this.pickups.push({
+              id: this.nextId++,
+              kind: 'relic',
+              x: px + 2,
+              y: py + 2,
+              baseY: py + 2,
+              bobOffset: tx * 0.3,
+              collected: false,
+            });
+            break;
           case 'S':
             this.springs.push({
               id: this.nextId++,
@@ -496,29 +652,55 @@ export class GameEngine {
               alive: true,
             });
             break;
+          case 'M':
           case 'X': {
-            const bossHp = this.difficulty === 'hard' ? 7 : 5;
+            const isFinal = ch === 'X';
+            const themeId = this.level.theme.id;
+            const variant: BossVariant = isFinal
+              ? 'citadel'
+              : themeId === 'meadow'
+                ? 'meadow'
+                : themeId === 'canyon'
+                  ? 'canyon'
+                  : 'spire';
+            const bossName =
+              variant === 'citadel'
+                ? 'Crown Golem'
+                : variant === 'meadow'
+                  ? 'Moss Titan'
+                  : variant === 'canyon'
+                    ? 'Canyon Brute'
+                    : 'Astral Sentinel';
+            const baseHp = isFinal ? 5 : variant === 'meadow' ? 3 : 4;
+            const bossHp = baseHp + (this.difficulty === 'hard' ? (isFinal ? 2 : 1) : 0);
+            const w = isFinal ? 20 : 18;
+            const h = isFinal ? 22 : 18;
+            const arena = this.computeBossArena(tx, ty, w);
             this.enemies.push({
               id: this.nextId++,
               kind: 'boss',
               x: px - 4,
-              y: py - 8,
-              w: 20,
-              h: 22,
+              y: py - (isFinal ? 8 : 4),
+              w,
+              h,
               vx: 0,
               vy: 0,
               dir: -1,
               hp: bossHp,
               maxHp: bossHp,
               baseX: px - 4,
-              baseY: py - 8,
+              baseY: py - (isFinal ? 8 : 4),
               animTimer: 0,
-              stateTimer: 1.4,
+              stateTimer: 1.2,
               hurtTimer: 0,
               grounded: false,
               alive: true,
               bossPhase: 'idle',
               bossJumpCount: 0,
+              bossVariant: variant,
+              bossName,
+              arenaMinX: arena.minX,
+              arenaMaxX: arena.maxX,
             });
             break;
           }
@@ -566,12 +748,18 @@ export class GameEngine {
       attackCooldown: 0,
       invulnTimer: 0,
       animTimer: 0,
-      hp: maxHp,
+      hp: preserveCarry ? Math.min(maxHp, Math.max(1, preserveCarry.hp)) : maxHp,
       maxHp,
       spawnX,
       spawnY,
       onPlatform: null,
       dead: false,
+      hasShield: preserveCarry?.hasShield ?? false,
+      fireballCharges: preserveCarry?.fireballCharges ?? 0,
+      dashTimer: 0,
+      dashCooldown: 0,
+      canAirDash: true,
+      dashEvadeAwardedThisDash: false,
     };
 
     this.camX = Math.max(0, Math.min(this.worldWidth - VIEW_WIDTH, spawnX - (isTitlePreview ? 80 : 120)));
@@ -591,6 +779,10 @@ export class GameEngine {
     if (ch === 'C') {
       const crate = this.crates.find((c) => c.tx === tx && c.ty === ty && !c.broken);
       return Boolean(crate);
+    }
+    if (ch === 'D') {
+      const wall = this.secretWalls.find((w) => w.tx === tx && w.ty === ty && !w.broken);
+      return Boolean(wall);
     }
     return false;
   }
@@ -665,6 +857,7 @@ export class GameEngine {
     }
 
     this.updateEnemies(dt);
+    this.updateProjectiles(dt);
     this.updatePickups(dt);
     this.updateSpringsAndCheckpoints(dt);
     this.updateParticles(dt);
@@ -683,6 +876,33 @@ export class GameEngine {
   private consumePressedInputs(): void {
     this.input.jumpPressed = false;
     this.input.attackPressed = false;
+    this.input.dashPressed = false;
+  }
+
+  private computeBossArena(tx: number, ty: number, width: number): { minX: number; maxX: number } {
+    let left = tx;
+    while (left > 0) {
+      const floor = this.getTile(left - 1, ty + 1);
+      const wall = this.getTile(left - 1, ty);
+      if ((floor === '#' || floor === '=') && wall !== '#' && wall !== '=') {
+        left -= 1;
+      } else {
+        break;
+      }
+    }
+    let right = tx;
+    while (right < this.levelCols - 1) {
+      const floor = this.getTile(right + 1, ty + 1);
+      const wall = this.getTile(right + 1, ty);
+      if ((floor === '#' || floor === '=') && wall !== '#' && wall !== '=') {
+        right += 1;
+      } else {
+        break;
+      }
+    }
+    const minX = left * TILE_SIZE + 2;
+    const maxX = Math.max(minX + 16, (right + 1) * TILE_SIZE - width - 2);
+    return { minX, maxX };
   }
 
   private updateTitlePreview(dt: number): void {
@@ -730,6 +950,8 @@ export class GameEngine {
     if (p.invulnTimer > 0) p.invulnTimer -= dt;
     if (p.attackCooldown > 0) p.attackCooldown -= dt;
     if (p.attackTimer > 0) p.attackTimer -= dt;
+    if (p.dashCooldown > 0) p.dashCooldown -= dt;
+    if (p.dashTimer > 0) p.dashTimer = Math.max(0, p.dashTimer - dt);
 
     // Carry player with moving platform
     if (p.onPlatform) {
@@ -737,71 +959,138 @@ export class GameEngine {
       p.y += p.onPlatform.dy;
     }
 
-    // Horizontal movement
     const moveDir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
-    if (moveDir !== 0) {
-      p.facing = moveDir;
-      const accel = p.grounded ? GROUND_ACCEL : AIR_ACCEL;
-      p.vx += moveDir * accel * dt;
-      if (Math.abs(p.vx) > MOVE_SPEED) {
-        p.vx = Math.sign(p.vx) * Math.max(MOVE_SPEED, Math.abs(p.vx) - 420 * dt);
+
+    // Trigger Dash Dodge with invulnerability frames
+    if (
+      this.input.dashPressed &&
+      p.dashTimer <= 0 &&
+      p.dashCooldown <= 0 &&
+      (p.grounded || p.canAirDash)
+    ) {
+      if (moveDir !== 0) {
+        p.facing = moveDir;
       }
-    } else {
-      const decel = p.grounded ? GROUND_DECEL : AIR_DECEL;
-      if (Math.abs(p.vx) <= decel * dt) {
-        p.vx = 0;
-      } else {
-        p.vx -= Math.sign(p.vx) * decel * dt;
+      p.dashTimer = DASH_DURATION;
+      p.dashCooldown = DASH_COOLDOWN;
+      if (!p.grounded) {
+        p.canAirDash = false;
       }
-    }
-
-    // Coyote time & jump buffer
-    if (p.grounded) {
-      p.coyoteTimer = 0.11;
-    } else {
-      p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
-    }
-
-    if (this.input.jumpPressed) {
-      p.jumpBufferTimer = 0.12;
-    } else {
-      p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - dt);
-    }
-
-    if (p.jumpBufferTimer > 0 && p.coyoteTimer > 0) {
-      p.vy = JUMP_VEL;
-      p.grounded = false;
+      p.dashEvadeAwardedThisDash = false;
+      p.invulnTimer = Math.max(p.invulnTimer, DASH_DURATION + 0.06);
+      p.vx = p.facing * DASH_SPEED;
+      p.vy = 0;
       p.onPlatform = null;
-      p.coyoteTimer = 0;
-      p.jumpBufferTimer = 0;
-      sound.playJump();
-      this.spawnDust(p.x + p.w / 2, p.y + p.h, 5);
+      sound.playDash();
+      this.spawnBurst(p.x + p.w / 2, p.y + p.h / 2, '#64e3ff', 7, 70, 20);
+      this.emitHud();
     }
 
-    // Variable jump height cut
-    if (!this.input.jump && p.vy < -75) {
-      p.vy += FALL_GRAVITY * 1.1 * dt;
+    if (p.dashTimer > 0) {
+      p.vx = p.facing * DASH_SPEED;
+      p.vy = 0;
+      if (Math.random() < 0.85) {
+        this.particles.push({
+          x: p.x + p.w / 2 + (Math.random() - 0.5) * 4,
+          y: p.y + 3 + Math.random() * 8,
+          vx: -p.facing * 24,
+          vy: (Math.random() - 0.5) * 14,
+          life: 0.14,
+          maxLife: 0.14,
+          color: Math.random() > 0.4 ? '#64e3ff' : '#fff9d6',
+          size: 2,
+          gravity: 0,
+        });
+      }
+    } else {
+      // Horizontal movement
+      if (moveDir !== 0) {
+        p.facing = moveDir;
+        const accel = p.grounded ? GROUND_ACCEL : AIR_ACCEL;
+        p.vx += moveDir * accel * dt;
+        if (Math.abs(p.vx) > MOVE_SPEED) {
+          p.vx = Math.sign(p.vx) * Math.max(MOVE_SPEED, Math.abs(p.vx) - 420 * dt);
+        }
+      } else {
+        const decel = p.grounded ? GROUND_DECEL : AIR_DECEL;
+        if (Math.abs(p.vx) <= decel * dt) {
+          p.vx = 0;
+        } else {
+          p.vx -= Math.sign(p.vx) * decel * dt;
+        }
+      }
+
+      // Coyote time & jump buffer
+      if (p.grounded) {
+        p.coyoteTimer = 0.11;
+      } else {
+        p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
+      }
+
+      if (this.input.jumpPressed) {
+        p.jumpBufferTimer = 0.12;
+      } else {
+        p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - dt);
+      }
+
+      if (p.jumpBufferTimer > 0 && p.coyoteTimer > 0) {
+        p.vy = JUMP_VEL;
+        p.grounded = false;
+        p.onPlatform = null;
+        p.coyoteTimer = 0;
+        p.jumpBufferTimer = 0;
+        sound.playJump();
+        this.spawnDust(p.x + p.w / 2, p.y + p.h, 5);
+      }
+
+      // Variable jump height cut
+      if (!this.input.jump && p.vy < -75) {
+        p.vy += FALL_GRAVITY * 1.1 * dt;
+      }
     }
 
-    // Sword slash attack
+    // Sword slash attack (fires an Ember Fireball automatically if charged)
     if (this.input.attackPressed && p.attackCooldown <= 0) {
       p.attackTimer = 0.16;
       p.attackCooldown = 0.28;
       this.attackHitIds.clear();
-      // Subtle forward momentum burst
-      if (Math.abs(p.vx) < 120) {
+      if (p.dashTimer <= 0 && Math.abs(p.vx) < 120) {
         p.vx += p.facing * 52;
       }
       sound.playSlash();
+      if (p.fireballCharges > 0) {
+        p.fireballCharges -= 1;
+        const projX = p.facing > 0 ? p.x + p.w + 1 : p.x - 9;
+        const projY = p.y + 3;
+        this.projectiles.push({
+          id: this.nextId++,
+          x: projX,
+          y: projY,
+          vx: p.facing * 205,
+          vy: 0,
+          w: 8,
+          h: 8,
+          life: 1.5,
+          fromPlayer: true,
+        });
+        sound.playFireball();
+        this.spawnBurst(projX + 4, projY + 4, '#ff9f40', 4, 40, 20);
+        this.emitHud();
+      }
     }
 
-    // Gravity
-    const g = p.vy > 0 ? FALL_GRAVITY : GRAVITY;
-    p.vy = Math.min(MAX_FALL, p.vy + g * dt);
+    // Gravity (paused while dashing horizontally)
+    if (p.dashTimer <= 0) {
+      const g = p.vy > 0 ? FALL_GRAVITY : GRAVITY;
+      p.vy = Math.min(MAX_FALL, p.vy + g * dt);
+    }
 
     const wasGrounded = p.grounded;
     this.movePlayerWithCollisions(dt);
 
+    if (p.grounded) {
+      p.canAirDash = true;
+    }
     if (!wasGrounded && p.grounded) {
       this.spawnDust(p.x + p.w / 2, p.y + p.h, 4);
     }
@@ -1008,6 +1297,8 @@ export class GameEngine {
         this.shake(0.12, 2);
         this.spawnBurst(c.x + 8, c.y + 8, '#c9884a', 10, 90, 260);
         this.addScore(50, c.x + 8, c.y, '#fee761');
+        this.cratesBrokenInRun += 1;
+        this.onMilestone?.({ type: 'crate_broken', cratesInRun: this.cratesBrokenInRun });
         // Spawn loot popping out
         this.pickups.push({
           id: this.nextId++,
@@ -1023,6 +1314,14 @@ export class GameEngine {
       }
     }
 
+    // Break secret cracked walls
+    for (const w of this.secretWalls) {
+      if (w.broken) continue;
+      if (this.rectsOverlap(slash.x, slash.y, slash.w, slash.h, w.x, w.y, TILE_SIZE, TILE_SIZE)) {
+        this.breakSecretWall(w);
+      }
+    }
+
     // Hit enemies
     for (const e of this.enemies) {
       if (!e.alive || this.attackHitIds.has(e.id)) continue;
@@ -1033,11 +1332,118 @@ export class GameEngine {
     }
   }
 
-  private hurtEnemy(e: Enemy, amount: number, source: 'stomp' | 'slash'): void {
+  private breakSecretWall(w: SecretWall): void {
+    w.broken = true;
+    sound.playSecret();
+    this.shake(0.18, 2.5);
+    this.spawnBurst(w.x + 8, w.y + 8, this.level.theme.fillAlt, 10, 95, 240);
+    this.spawnBurst(w.x + 8, w.y + 8, '#fee761', 7, 75, 110);
+    this.addScore(150, w.x + 8, w.y - 2, '#fee761');
+    this.floatingTexts[this.floatingTexts.length - 1].text = 'SECRET!';
+  }
+
+  private updateProjectiles(dt: number): void {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const pr = this.projectiles[i];
+      pr.life -= dt;
+      if (pr.life <= 0) {
+        this.projectiles.splice(i, 1);
+        continue;
+      }
+      pr.x += pr.vx * dt;
+      pr.y += pr.vy * dt;
+
+      if (Math.random() < 0.6) {
+        this.particles.push({
+          x: pr.x + 3 + (Math.random() - 0.5) * 3,
+          y: pr.y + 3 + (Math.random() - 0.5) * 3,
+          vx: -pr.vx * 0.1 + (Math.random() - 0.5) * 18,
+          vy: -12 - Math.random() * 14,
+          life: 0.16 + Math.random() * 0.1,
+          maxLife: 0.26,
+          color: Math.random() > 0.5 ? '#fee761' : '#ff5e3a',
+          size: Math.random() > 0.5 ? 2 : 1,
+          gravity: -15,
+        });
+      }
+
+      let hit = false;
+
+      // Hit crates
+      for (const c of this.crates) {
+        if (c.broken) continue;
+        if (this.rectsOverlap(pr.x, pr.y, pr.w, pr.h, c.x, c.y, TILE_SIZE, TILE_SIZE)) {
+          c.broken = true;
+          sound.playCrateBreak();
+          this.shake(0.12, 2);
+          this.spawnBurst(c.x + 8, c.y + 8, '#c9884a', 10, 90, 260);
+          this.addScore(50, c.x + 8, c.y, '#fee761');
+          this.cratesBrokenInRun += 1;
+          this.onMilestone?.({ type: 'crate_broken', cratesInRun: this.cratesBrokenInRun });
+          this.pickups.push({
+            id: this.nextId++,
+            kind: c.loot,
+            x: c.x + 3,
+            y: c.y,
+            baseY: c.y,
+            bobOffset: 0,
+            collected: false,
+            vy: -135,
+            fromCrate: true,
+          });
+          hit = true;
+          break;
+        }
+      }
+
+      // Hit secret cracked walls
+      if (!hit) {
+        for (const w of this.secretWalls) {
+          if (w.broken) continue;
+          if (this.rectsOverlap(pr.x, pr.y, pr.w, pr.h, w.x, w.y, TILE_SIZE, TILE_SIZE)) {
+            this.breakSecretWall(w);
+            hit = true;
+            break;
+          }
+        }
+      }
+
+      // Hit enemies
+      if (!hit && pr.fromPlayer) {
+        for (const e of this.enemies) {
+          if (!e.alive) continue;
+          if (this.rectsOverlap(pr.x, pr.y, pr.w, pr.h, e.x, e.y, e.w, e.h)) {
+            this.hurtEnemy(e, 1, 'fireball');
+            hit = true;
+            break;
+          }
+        }
+      }
+
+      // Hit solid terrain
+      if (!hit) {
+        const tx = Math.floor((pr.x + pr.w / 2) / TILE_SIZE);
+        const ty = Math.floor((pr.y + pr.h / 2) / TILE_SIZE);
+        if (this.isSolid(tx, ty)) {
+          hit = true;
+        }
+      }
+
+      if (hit) {
+        this.spawnBurst(pr.x + pr.w / 2, pr.y + pr.h / 2, '#ff9f40', 8, 70, 90);
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private hurtEnemy(e: Enemy, amount: number, source: 'stomp' | 'slash' | 'fireball'): void {
     e.hp -= amount;
     e.hurtTimer = 0.2;
 
     if (e.kind === 'boss') {
+      if (source === 'fireball') {
+        this.onMilestone?.({ type: 'boss_damaged_fireball' });
+      }
       if (e.hp <= 0) {
         e.alive = false;
         this.enemiesDefeated += 1;
@@ -1045,9 +1451,16 @@ export class GameEngine {
         this.shake(0.45, 4);
         sound.playBossSlam();
         sound.playStageClear();
+        const isFinalBoss = e.bossVariant === 'citadel';
         this.spawnBurst(e.x + e.w / 2, e.y + e.h / 2, '#ffca3a', 26, 130, 180);
         this.spawnBurst(e.x + e.w / 2, e.y + e.h / 2, '#cfd4e6', 18, 100, 260);
-        this.addScore(1500, e.x + e.w / 2, e.y - 6, '#fee761');
+        this.addScore(isFinalBoss ? 1500 : 800, e.x + e.w / 2, e.y - 6, '#fee761');
+        this.onMilestone?.({
+          type: 'boss_defeated',
+          damageTakenDuringBoss: this.bossDamageTaken,
+          difficulty: this.difficulty,
+          isFinalBoss,
+        });
       } else {
         this.hitstopTimer = 0.06;
         this.shake(0.18, 3);
@@ -1083,6 +1496,7 @@ export class GameEngine {
       if (this.combo > 1) {
         this.floatingTexts[this.floatingTexts.length - 1].text = label;
       }
+      this.onMilestone?.({ type: 'enemy_defeated', combo: this.combo, viaFireball: source === 'fireball' });
     }
   }
 
@@ -1090,7 +1504,28 @@ export class GameEngine {
     const p = this.player;
     if (!fellInPit && p.invulnTimer > 0) return;
 
+    if (!fellInPit && p.hasShield) {
+      p.hasShield = false;
+      p.invulnTimer = 1.25;
+      p.vx = (knockDir || -p.facing) * 105;
+      p.vy = -125;
+      p.grounded = false;
+      sound.playShieldBreak();
+      this.shake(0.18, 2.5);
+      this.hitstopTimer = 0.05;
+      this.spawnBurst(p.x + p.w / 2, p.y + p.h / 2, '#64e3ff', 14, 105, 190);
+      this.spawnFloatingText(p.x + p.w / 2, p.y - 4, 'BLOCKED!', '#64e3ff');
+      this.emitHud();
+      return;
+    }
+
     p.hp -= amount;
+    this.stageDamageTaken += amount;
+    const activeBoss = this.enemies.find((e) => e.kind === 'boss' && e.alive);
+    if (activeBoss && (this.bossEngaged || Math.abs(p.x - activeBoss.x) < 175)) {
+      this.bossEngaged = true;
+      this.bossDamageTaken += amount;
+    }
     this.combo = 0;
     this.comboTimer = 0;
     sound.playHurt();
@@ -1125,10 +1560,73 @@ export class GameEngine {
     if (this.score > this.highScore) {
       this.highScore = this.score;
     }
+    if (this.mode === 'endless') {
+      this.onMilestone?.({ type: 'endless_floor_reached', floor: this.endlessFloor, score: this.score });
+    }
     this.emitHud();
   }
 
   private completeStage(): void {
+    if (this.mode === 'boss_rush') {
+      const par = this.level.parTime;
+      const speedBonus = Math.max(0, Math.round((par - this.stageTime) * 20));
+      this.score += 500 + speedBonus;
+      if (this.score > this.highScore) this.highScore = this.score;
+
+      if (this.bossRushRound + 1 < BOSS_RUSH_LEVELS.length) {
+        const carry = {
+          hp: Math.min(this.player.maxHp, this.player.hp + 1),
+          hasShield: this.player.hasShield,
+          fireballCharges: this.player.fireballCharges,
+        };
+        this.bossRushRound += 1;
+        sound.playFloorUp();
+        this.loadLevelDefinition(BOSS_RUSH_LEVELS[this.bossRushRound], false, carry);
+        sound.setTrack(this.level.theme.musicIndex);
+        this.spawnFloatingText(this.player.x + 5, this.player.y - 10, `ROUND ${this.bossRushRound + 1}!`, '#fee761');
+        this.emitHud();
+        return;
+      }
+
+      sound.stopMusic();
+      sound.playStageClear();
+      this.clearRank = this.totalTime <= 70 ? 'S' : this.totalTime <= 105 ? 'A' : 'B';
+      this.onMilestone?.({
+        type: 'boss_rush_cleared',
+        totalTime: this.totalTime,
+        difficulty: this.difficulty,
+      });
+      this.onMilestone?.({ type: 'score_reached', score: this.score });
+      this.state = 'VICTORY';
+      this.victoryFireworkTimer = 0.25;
+      this.emitHud();
+      return;
+    }
+
+    if (this.mode === 'endless') {
+      const floorClearPts = 250 + this.endlessFloor * 40;
+      this.score += floorClearPts;
+      if (this.score > this.highScore) this.highScore = this.score;
+      this.endlessFloor += 1;
+      const carry = {
+        hp: this.endlessFloor % 3 === 1 ? Math.min(this.player.maxHp, this.player.hp + 1) : this.player.hp,
+        hasShield: this.player.hasShield,
+        fireballCharges: this.player.fireballCharges,
+      };
+      sound.playFloorUp();
+      this.loadLevelDefinition(generateEndlessFloor(this.endlessFloor), false, carry);
+      sound.setTrack(this.level.theme.musicIndex);
+      this.spawnFloatingText(this.player.x + 5, this.player.y - 10, `FLOOR ${this.endlessFloor}`, '#7ee072');
+      this.onMilestone?.({
+        type: 'endless_floor_reached',
+        floor: this.endlessFloor,
+        score: this.score,
+      });
+      this.onMilestone?.({ type: 'score_reached', score: this.score });
+      this.emitHud();
+      return;
+    }
+
     sound.stopMusic();
     sound.playStageClear();
     const par = this.level.parTime;
@@ -1146,6 +1644,21 @@ export class GameEngine {
     this.clearRank = totalRatio >= 0.92 ? 'S' : totalRatio >= 0.72 ? 'A' : totalRatio >= 0.5 ? 'B' : 'C';
 
     this.spawnBurst(this.goalPos.x + 8, this.goalPos.y + 8, '#fee761', 20, 110, 140);
+
+    this.onMilestone?.({
+      type: 'stage_cleared',
+      stageIndex: this.stageIndex,
+      stageCount: LEVELS.length,
+      stageTime: this.stageTime,
+      parTime: par,
+      damageTaken: this.stageDamageTaken,
+      clearRank: this.clearRank,
+      difficulty: this.difficulty,
+      allCoinsCollected: this.totalCoinsInStage > 0 && this.coins >= this.totalCoinsInStage,
+      score: this.score,
+      coins: this.coins,
+    });
+    this.onMilestone?.({ type: 'score_reached', score: this.score });
 
     if (this.stageIndex + 1 >= LEVELS.length) {
       this.state = 'VICTORY';
@@ -1208,6 +1721,15 @@ export class GameEngine {
       if (this.state !== 'PLAYING') continue;
 
       if (this.rectsOverlap(p.x, p.y, p.w, p.h, e.x, e.y, e.w, e.h)) {
+        if (p.dashTimer > 0) {
+          if (!p.dashEvadeAwardedThisDash) {
+            p.dashEvadeAwardedThisDash = true;
+            this.spawnBurst(p.x + p.w / 2, p.y + p.h / 2, '#64e3ff', 8, 80, 50);
+            this.spawnFloatingText(p.x + p.w / 2, p.y - 6, 'EVADE!', '#64e3ff');
+            this.onMilestone?.({ type: 'dash_evaded' });
+          }
+          continue;
+        }
         const playerBottom = p.y + p.h;
         const stompable = e.kind !== 'wisp';
         const isStomp = stompable && p.vy > 0 && playerBottom - p.vy * dt <= e.y + 8;
@@ -1227,8 +1749,8 @@ export class GameEngine {
   private updateBoss(b: Enemy, dt: number, speedScale: number): void {
     const p = this.player;
     const distX = p.x - b.x;
-    const arenaMinX = 43 * TILE_SIZE;
-    const arenaMaxX = 56 * TILE_SIZE - b.w;
+    const arenaMinX = b.arenaMinX ?? 43 * TILE_SIZE;
+    const arenaMaxX = b.arenaMaxX ?? 56 * TILE_SIZE - b.w;
 
     // Wait until player nears boss room
     if (Math.abs(distX) > 155 && b.bossPhase === 'idle' && b.hp === b.maxHp) {
@@ -1321,6 +1843,10 @@ export class GameEngine {
           sound.playCoin();
           this.spawnBurst(item.x + 4, item.y + 4, '#fee761', 6, 55, 110);
           this.addScore(100, item.x + 4, item.y - 2, '#fee761');
+          if (!this.allCoinsEmittedForStage && this.totalCoinsInStage > 0 && this.coins >= this.totalCoinsInStage) {
+            this.allCoinsEmittedForStage = true;
+            this.onMilestone?.({ type: 'all_coins_in_stage', stageIndex: this.stageIndex });
+          }
         } else if (item.kind === 'gem') {
           sound.playGem();
           this.spawnBurst(item.x + 5, item.y + 5, '#3acbe8', 10, 75, 120);
@@ -1334,6 +1860,23 @@ export class GameEngine {
             this.addScore(300, item.x + 5, item.y - 2, '#ff99a1');
           }
           this.spawnBurst(item.x + 5, item.y + 5, '#ff99a1', 9, 65, 100);
+        } else if (item.kind === 'shield') {
+          p.hasShield = true;
+          sound.playPowerup();
+          this.spawnBurst(item.x + 6, item.y + 6, '#64e3ff', 12, 85, 110);
+          this.spawnFloatingText(item.x + 6, item.y - 3, '+SHIELD', '#64e3ff');
+        } else if (item.kind === 'fireball') {
+          p.fireballCharges += 8;
+          sound.playPowerup();
+          this.spawnBurst(item.x + 6, item.y + 6, '#ff9f40', 12, 85, 100);
+          this.spawnFloatingText(item.x + 6, item.y - 3, '+8 FIRE', '#fee761');
+        } else if (item.kind === 'relic') {
+          this.relicFoundInStage = true;
+          sound.playSecret();
+          this.spawnBurst(item.x + 6, item.y + 6, '#fee761', 16, 95, 90);
+          this.addScore(500, item.x + 6, item.y - 3, '#fee761');
+          this.floatingTexts[this.floatingTexts.length - 1].text = 'RELIC!';
+          this.onMilestone?.({ type: 'relic_found', stageIndex: this.stageIndex });
         }
         this.emitHud();
       }
@@ -1420,6 +1963,7 @@ export class GameEngine {
     if (this.score > this.highScore) {
       this.highScore = this.score;
     }
+    this.onMilestone?.({ type: 'score_reached', score: this.score });
     this.spawnFloatingText(x, y, `+${total}`, color);
   }
 
@@ -1475,8 +2019,13 @@ export class GameEngine {
     const bossActive = Boolean(
       boss && boss.alive && this.state === 'PLAYING' && Math.abs(this.player.x - boss.x) < 175,
     );
+    if (bossActive && !this.bossEngaged) {
+      this.bossEngaged = true;
+    }
+    const dashCd = this.player?.dashCooldown ?? 0;
     this.onHudUpdate({
       state: this.state,
+      mode: this.mode,
       score: this.score,
       highScore: this.highScore,
       coins: this.coins,
@@ -1494,12 +2043,22 @@ export class GameEngine {
       bossHp: boss?.hp ?? 0,
       bossMaxHp: boss?.maxHp ?? 0,
       bossActive,
+      bossName: boss?.bossName ?? 'Crown Golem',
       checkpointReached: this.checkpointReached,
       enemiesDefeated: this.enemiesDefeated,
       totalEnemiesInStage: this.totalEnemiesInStage,
       stageBonus: this.stageBonus,
       timeBonus: this.timeBonus,
       clearRank: this.clearRank,
+      stageDamageTaken: this.stageDamageTaken,
+      hasShield: this.player?.hasShield ?? false,
+      fireballCharges: this.player?.fireballCharges ?? 0,
+      relicFoundInStage: this.relicFoundInStage,
+      isDashing: (this.player?.dashTimer ?? 0) > 0,
+      dashCooldownPct: Math.max(0, Math.min(1, 1 - dashCd / DASH_COOLDOWN)),
+      endlessFloor: this.endlessFloor,
+      bossRushRound: this.bossRushRound + 1,
+      bossRushTotal: BOSS_RUSH_LEVELS.length,
     });
   }
 
@@ -1634,6 +2193,26 @@ export class GameEngine {
       drawSprite(ctx, 'crate', c.x, c.y);
     }
 
+    // 9b. Secret cracked walls
+    const crackGlow = Math.sin(this.time * 4.5) * 0.5 + 0.5;
+    for (const w of this.secretWalls) {
+      if (w.broken) continue;
+      this.drawFillTile(ctx, w.x, w.y, w.tx, w.ty);
+      ctx.fillStyle = '#181425';
+      ctx.fillRect(w.x + 5, w.y + 2, 2, 3);
+      ctx.fillRect(w.x + 7, w.y + 5, 2, 4);
+      ctx.fillRect(w.x + 5, w.y + 9, 3, 2);
+      ctx.fillRect(w.x + 9, w.y + 10, 2, 4);
+      ctx.fillRect(w.x + 2, w.y + 6, 3, 2);
+      if (crackGlow > 0.35) {
+        ctx.fillStyle = '#fee761';
+        ctx.globalAlpha = crackGlow * 0.75;
+        ctx.fillRect(w.x + 6, w.y + 5, 1, 2);
+        ctx.fillRect(w.x + 8, w.y + 8, 1, 2);
+        ctx.globalAlpha = 1;
+      }
+    }
+
     // 10. Springs
     for (const s of this.springs) {
       drawSprite(ctx, s.bounceTimer > 0 ? 'spring_up' : 'spring_idle', s.x, s.y);
@@ -1670,7 +2249,21 @@ export class GameEngine {
         drawSprite(ctx, 'gem', item.x, item.y);
       } else if (item.kind === 'heart') {
         drawSprite(ctx, 'heart', item.x, item.y);
+      } else if (item.kind === 'shield') {
+        drawSprite(ctx, 'shield_pickup', item.x, item.y);
+      } else if (item.kind === 'fireball') {
+        drawSprite(ctx, 'fireball_pickup', item.x, item.y);
+      } else if (item.kind === 'relic') {
+        ctx.fillStyle = 'rgba(254, 231, 97, 0.24)';
+        ctx.fillRect(Math.round(item.x - 2), Math.round(item.y - 2), 16, 16);
+        drawSprite(ctx, 'relic', item.x, item.y);
       }
+    }
+
+    // 13b. Fireball projectiles
+    const fbFrame = Math.floor(this.time * 16) % 2;
+    for (const pr of this.projectiles) {
+      drawSprite(ctx, `fireball_${fbFrame}`, pr.x, pr.y, pr.vx < 0);
     }
 
     // 14. Enemies
@@ -1688,7 +2281,7 @@ export class GameEngine {
       } else if (e.kind === 'wisp') {
         drawSprite(ctx, `wisp_${frame}`, e.x - 1, e.y - 1);
       } else if (e.kind === 'boss') {
-        drawSprite(ctx, `boss_${frame}`, e.x - 2, e.y - 2, e.dir > 0);
+        drawBossSprite(ctx, e.bossVariant ?? 'citadel', frame, e.x - 2, e.y - 2, e.dir > 0);
       }
     }
 
@@ -1861,12 +2454,24 @@ export class GameEngine {
 
   private drawPlayer(ctx: CanvasRenderingContext2D): void {
     const p = this.player;
-    const blink = p.invulnTimer > 0 && Math.floor(this.time * 22) % 2 === 0;
+    const blink = p.dashTimer <= 0 && p.invulnTimer > 0 && Math.floor(this.time * 22) % 2 === 0;
     if (blink) return;
+
+    if (p.dashTimer > 0) {
+      ctx.save();
+      ctx.globalAlpha = 0.45;
+      drawSprite(ctx, 'hero_jump', p.x - 2 - p.facing * 6, p.y - 2, p.facing < 0, 0.5, this.armorId);
+      ctx.fillStyle = '#64e3ff';
+      ctx.fillRect(Math.round(p.x - p.facing * 8), Math.round(p.y + 3), 8, 2);
+      ctx.fillRect(Math.round(p.x - p.facing * 10), Math.round(p.y + 8), 10, 2);
+      ctx.restore();
+    }
 
     let sprite = 'hero_idle_0';
     if (p.attackTimer > 0) {
       sprite = 'hero_attack';
+    } else if (p.dashTimer > 0) {
+      sprite = 'hero_jump';
     } else if (!p.grounded) {
       sprite = p.vy < 0 ? 'hero_jump' : 'hero_fall';
     } else if (Math.abs(p.vx) > 8) {
@@ -1876,7 +2481,27 @@ export class GameEngine {
       sprite = Math.floor(this.time * 2.5) % 2 === 0 ? 'hero_idle_0' : 'hero_idle_1';
     }
 
-    drawSprite(ctx, sprite, p.x - 2, p.y - 2, p.facing < 0);
+    drawSprite(ctx, sprite, p.x - 2, p.y - 2, p.facing < 0, 1, this.armorId);
+
+    // Subtle orbiting cyan pixel outline when Aegis Shield is active
+    if (p.hasShield) {
+      const shimmer = 0.55 + Math.sin(this.time * 8) * 0.25;
+      ctx.save();
+      ctx.globalAlpha = shimmer;
+      ctx.fillStyle = '#64e3ff';
+      const sx = Math.round(p.x - 2);
+      const sy = Math.round(p.y - 2);
+      ctx.fillRect(sx, sy - 1, 14, 1);
+      ctx.fillRect(sx, sy + 16, 14, 1);
+      ctx.fillRect(sx - 1, sy, 1, 16);
+      ctx.fillRect(sx + 14, sy, 1, 16);
+      const orbitA = this.time * 5;
+      const ox = Math.round(p.x + p.w / 2 + Math.cos(orbitA) * 9);
+      const oy = Math.round(p.y + p.h / 2 + Math.sin(orbitA) * 7);
+      ctx.fillStyle = '#d6faff';
+      ctx.fillRect(ox - 1, oy - 1, 2, 2);
+      ctx.restore();
+    }
 
     // Bright pixel slash crescent
     if (p.attackTimer > 0) {

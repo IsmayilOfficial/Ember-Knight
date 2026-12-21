@@ -1,0 +1,247 @@
+export type AchievementCategory = 'combat' | 'collection' | 'speed' | 'mastery';
+
+export type BadgeIconKind =
+  | 'sword'
+  | 'bolt'
+  | 'crate'
+  | 'coin'
+  | 'vault'
+  | 'clock'
+  | 'star'
+  | 'shield'
+  | 'crown'
+  | 'flawless'
+  | 'flame'
+  | 'trophy';
+
+export interface AchievementDef {
+  id: string;
+  title: string;
+  description: string;
+  category: AchievementCategory;
+  points: number;
+  accent: string;
+  icon: BadgeIconKind;
+}
+
+export interface AchievementState {
+  unlocked: Record<string, string>; // id -> ISO date string
+  perfectedCoinStages: number[]; // stage indices where 100% coins collected
+  foundRelics: number[]; // stage indices where hidden relic discovered
+}
+
+export const ACHIEVEMENTS_STORAGE_KEY = 'ember_knight_achievements_v1';
+
+export const ACHIEVEMENTS: AchievementDef[] = [
+  {
+    id: 'first_blood',
+    title: 'First Strike',
+    description: 'Defeat your first enemy in any stage.',
+    category: 'combat',
+    points: 100,
+    accent: '#e0523d',
+    icon: 'sword',
+  },
+  {
+    id: 'combo_master',
+    title: 'Chain Reaction',
+    description: 'Reach a 4x enemy combo streak.',
+    category: 'combat',
+    points: 200,
+    accent: '#ff9f40',
+    icon: 'bolt',
+  },
+  {
+    id: 'crate_smasher',
+    title: 'Treasure Hunter',
+    description: 'Break 3 wooden crates in a single run.',
+    category: 'collection',
+    points: 150,
+    accent: '#d49a57',
+    icon: 'crate',
+  },
+  {
+    id: 'coin_sweeper',
+    title: 'Coin Sweeper',
+    description: 'Collect every coin in any single world.',
+    category: 'collection',
+    points: 200,
+    accent: '#fee761',
+    icon: 'coin',
+  },
+  {
+    id: 'full_vault',
+    title: 'Royal Mint',
+    description: 'Collect every coin across all four worlds.',
+    category: 'collection',
+    points: 400,
+    accent: '#ffca3a',
+    icon: 'vault',
+  },
+  {
+    id: 'speed_runner',
+    title: 'Quick Feet',
+    description: 'Clear a stage at least 15s under par time.',
+    category: 'speed',
+    points: 250,
+    accent: '#3acbe8',
+    icon: 'clock',
+  },
+  {
+    id: 's_rank',
+    title: 'Gold Standard',
+    description: 'Earn an S Rank on any stage clear.',
+    category: 'speed',
+    points: 250,
+    accent: '#7ee072',
+    icon: 'star',
+  },
+  {
+    id: 'no_hit_stage',
+    title: 'Iron Cloak',
+    description: 'Clear any stage without taking damage.',
+    category: 'mastery',
+    points: 300,
+    accent: '#b8c0d8',
+    icon: 'shield',
+  },
+  {
+    id: 'crown_slayer',
+    title: 'Crown Breaker',
+    description: 'Defeat the Crown Golem in Citadel Keep.',
+    category: 'combat',
+    points: 300,
+    accent: '#f79617',
+    icon: 'crown',
+  },
+  {
+    id: 'flawless_boss',
+    title: 'Untouchable',
+    description: 'Defeat the Crown Golem without taking damage.',
+    category: 'mastery',
+    points: 500,
+    accent: '#ff6e4a',
+    icon: 'flawless',
+  },
+  {
+    id: 'hard_victory',
+    title: 'Ember Legend',
+    description: 'Conquer all four worlds on Hard Mode.',
+    category: 'mastery',
+    points: 500,
+    accent: '#ff5e3a',
+    icon: 'flame',
+  },
+  {
+    id: 'high_scorer',
+    title: 'Arcade Royalty',
+    description: 'Reach a total score of 5,000 points or higher.',
+    category: 'mastery',
+    points: 250,
+    accent: '#fee761',
+    icon: 'trophy',
+  },
+  {
+    id: 'power_master',
+    title: 'Ember Adept',
+    description: 'Defeat an enemy or scorch the boss with a fireball.',
+    category: 'combat',
+    points: 200,
+    accent: '#ff9f40',
+    icon: 'flame',
+  },
+  {
+    id: 'relic_finder',
+    title: 'Secret Seeker',
+    description: 'Break open a cracked wall and claim a hidden relic.',
+    category: 'collection',
+    points: 250,
+    accent: '#ffca3a',
+    icon: 'star',
+  },
+  {
+    id: 'all_relics',
+    title: 'Grand Archivist',
+    description: 'Recover all four hidden relics across the kingdom.',
+    category: 'collection',
+    points: 500,
+    accent: '#3acbe8',
+    icon: 'vault',
+  },
+  {
+    id: 'dash_evade',
+    title: 'Phantom Step',
+    description: 'Dash cleanly through an enemy without taking damage.',
+    category: 'combat',
+    points: 200,
+    accent: '#64e3ff',
+    icon: 'bolt',
+  },
+  {
+    id: 'boss_rusher',
+    title: 'Gauntlet Champion',
+    description: 'Defeat all four guardians in Boss Rush mode.',
+    category: 'speed',
+    points: 400,
+    accent: '#ffca3a',
+    icon: 'crown',
+  },
+  {
+    id: 'tower_climber',
+    title: 'Skybreaker',
+    description: 'Reach Floor 5 in the Endless Tower.',
+    category: 'mastery',
+    points: 450,
+    accent: '#a7f070',
+    icon: 'trophy',
+  },
+];
+
+export const TOTAL_ACHIEVEMENT_POINTS = ACHIEVEMENTS.reduce((sum, a) => sum + a.points, 0);
+
+export const ACHIEVEMENT_MAP: Record<string, AchievementDef> = Object.fromEntries(
+  ACHIEVEMENTS.map((a) => [a.id, a]),
+);
+
+export const EMPTY_ACHIEVEMENT_STATE: AchievementState = {
+  unlocked: {},
+  perfectedCoinStages: [],
+  foundRelics: [],
+};
+
+export function loadAchievementState(): AchievementState {
+  try {
+    const raw = window.localStorage.getItem(ACHIEVEMENTS_STORAGE_KEY);
+    if (!raw) return { unlocked: {}, perfectedCoinStages: [], foundRelics: [] };
+    const parsed = JSON.parse(raw) as Partial<AchievementState>;
+    const unlocked: Record<string, string> = {};
+    if (parsed.unlocked && typeof parsed.unlocked === 'object') {
+      for (const [key, val] of Object.entries(parsed.unlocked)) {
+        if (ACHIEVEMENT_MAP[key] && typeof val === 'string') {
+          unlocked[key] = val;
+        }
+      }
+    }
+    const perfectedCoinStages = Array.isArray(parsed.perfectedCoinStages)
+      ? [...new Set(parsed.perfectedCoinStages.filter((n) => typeof n === 'number' && n >= 0 && n < 4))]
+      : [];
+    const foundRelics = Array.isArray(parsed.foundRelics)
+      ? [...new Set(parsed.foundRelics.filter((n) => typeof n === 'number' && n >= 0 && n < 4))]
+      : [];
+    return { unlocked, perfectedCoinStages, foundRelics };
+  } catch {
+    return { unlocked: {}, perfectedCoinStages: [], foundRelics: [] };
+  }
+}
+
+export function saveAchievementState(state: AchievementState): void {
+  try {
+    window.localStorage.setItem(ACHIEVEMENTS_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}
+
+export function getUnlockedPoints(state: AchievementState): number {
+  return ACHIEVEMENTS.reduce((sum, a) => (state.unlocked[a.id] ? sum + a.points : sum), 0);
+}

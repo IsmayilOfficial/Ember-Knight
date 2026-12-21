@@ -1,5 +1,108 @@
 // Hand-crafted pixel art sprite matrices cached to offscreen canvases.
 
+import type { BossVariant } from './types';
+
+export type ArmorPaletteId = 'crimson' | 'azure' | 'emerald' | 'solar' | 'obsidian';
+
+export interface ArmorPaletteDef {
+  id: ArmorPaletteId;
+  name: string;
+  unlockHint: string;
+  requiredBadgeId?: string;
+  requiredBadgeCount?: number;
+  swatch: [string, string, string]; // cloak, armor, trim
+  overrides: Record<string, string>;
+}
+
+export const ARMOR_PALETTES: ArmorPaletteDef[] = [
+  {
+    id: 'crimson',
+    name: 'Crimson Knight',
+    unlockHint: 'Default armor',
+    swatch: ['#d9483b', '#b8c0d8', '#fee761'],
+    overrides: {},
+  },
+  {
+    id: 'azure',
+    name: 'Azure Paladin',
+    unlockHint: 'Unlock Coin Sweeper or 2 badges',
+    requiredBadgeId: 'coin_sweeper',
+    requiredBadgeCount: 2,
+    swatch: ['#3478e6', '#d8e4f5', '#64e3ff'],
+    overrides: {
+      r: '#3478e6',
+      R: '#1e469e',
+      o: '#3acbe8',
+      y: '#a8f2ff',
+      a: '#d8e4f5',
+      A: '#7a8fad',
+    },
+  },
+  {
+    id: 'emerald',
+    name: 'Emerald Ranger',
+    unlockHint: 'Unlock Iron Cloak or 4 badges',
+    requiredBadgeId: 'no_hit_stage',
+    requiredBadgeCount: 4,
+    swatch: ['#2fa85b', '#d4c39e', '#b5f576'],
+    overrides: {
+      r: '#2fa85b',
+      R: '#1b6b3e',
+      o: '#7ee072',
+      y: '#d9ff8f',
+      a: '#d4c39e',
+      A: '#827053',
+    },
+  },
+  {
+    id: 'solar',
+    name: 'Solar Gold',
+    unlockHint: 'Unlock Crown Breaker or 7 badges',
+    requiredBadgeId: 'crown_slayer',
+    requiredBadgeCount: 7,
+    swatch: ['#e0523d', '#ffca3a', '#fff6bd'],
+    overrides: {
+      r: '#e0523d',
+      R: '#9e2835',
+      o: '#ff9f40',
+      y: '#fff6bd',
+      a: '#ffca3a',
+      A: '#c47b1a',
+    },
+  },
+  {
+    id: 'obsidian',
+    name: 'Obsidian Phantom',
+    unlockHint: 'Unlock Untouchable or 10 badges',
+    requiredBadgeId: 'flawless_boss',
+    requiredBadgeCount: 10,
+    swatch: ['#ff5e3a', '#4a4361', '#fee761'],
+    overrides: {
+      r: '#ff5e3a',
+      R: '#a8222a',
+      o: '#ffca3a',
+      y: '#fff08a',
+      a: '#574f73',
+      A: '#2e2942',
+    },
+  },
+];
+
+export function isArmorUnlocked(
+  armor: ArmorPaletteDef,
+  unlockedBadgeIds: Record<string, string>,
+): boolean {
+  if (!armor.requiredBadgeId && !armor.requiredBadgeCount) return true;
+  if (armor.requiredBadgeId && unlockedBadgeIds[armor.requiredBadgeId]) return true;
+  if (
+    armor.requiredBadgeCount !== undefined &&
+    Object.keys(unlockedBadgeIds).length >= armor.requiredBadgeCount
+  ) {
+    return true;
+  }
+  return false;
+}
+
 const PALETTE: Record<string, string> = {
   '.': 'transparent',
   // Shared outline & whites
@@ -362,6 +465,51 @@ const SPRITES: Record<string, string[]> = {
     '...kkkkkkk....kkkkkkk...',
     '........................',
   ],
+  // 20x20 Guardian Mini-Boss (Moss Titan / Canyon Brute / Astral Sentinel)
+  miniboss_0: [
+    '.....kkkkkkkkkk.....',
+    '....kxxxyyyyxxxk....',
+    '...kzzzzzzzzzzzzk...',
+    '..kzzsssssssssszzk..',
+    '..kzZZkkzzzzkkZZzk..',
+    '.kZZzkqqkzzkqqkzZZk.',
+    '.kZZzzkkzzzzkkzzZZk.',
+    '.kZzzzzzzoozzzzzzZk.',
+    'kZZzZZZZkkkkZZZZzZZk',
+    'kZZzZzzZkookZzzZzZZk',
+    'kZZzZzzZZZZZZzzZzZZk',
+    'kZZkZzzZssssZzzZkZZk',
+    '.kk.kZZZZZZZZZZk.kk.',
+    '....kZZzzkkzzZZk....',
+    '....kZZZZkkZZZZk....',
+    '...kZZZZk..kZZZZk...',
+    '...kZZZZk..kZZZZk...',
+    '...kkkkkk..kkkkkk...',
+    '....................',
+    '....................',
+  ],
+  miniboss_1: [
+    '....................',
+    '.....kkkkkkkkkk.....',
+    '....kxxxyyyyxxxk....',
+    '...kzzzzzzzzzzzzk...',
+    '..kzzsssssssssszzk..',
+    '..kzZZkkzzzzkkZZzk..',
+    '.kZZzkqqkzzkqqkzZZk.',
+    '.kZZzzkkzzzzkkzzZZk.',
+    'kZZzzzzzzoozzzzzzZZk',
+    'kZZzZZZZkkkkZZZZzZZk',
+    'kZZzZzzZkookZzzZzZZk',
+    'kZZzZzzZZZZZZzzZzZZk',
+    '.kk.kZZZZZZZZZZk.kk.',
+    '....kZZzzkkzzZZk....',
+    '....kZZZZkkZZZZk....',
+    '...kZZZZk..kZZZZk...',
+    '...kZZZZk..kZZZZk...',
+    '...kkkkkk..kkkkkk...',
+    '....................',
+    '....................',
+  ],
   // 8x10 Gold Coin
   coin_0: [
     '..kkkk..',
@@ -466,12 +614,78 @@ const SPRITES: Record<string, string[]> = {
     '..kkkkkkkkkkkk..',
     '.kAAAAAAAAAAAAk.',
   ],
+  // 12x12 Aegis Shield Power-Up
+  shield_pickup: [
+    '...kkkkkk...',
+    '..kddddddk..',
+    '.kdwwdDDddk.',
+    'kdwddddDDddk',
+    'kddddwwDDddk',
+    'kdddwwwwDDdk',
+    'kddddwwDDDdk',
+    'kDddddDDDDdk',
+    '.kDDDDDDDDk.',
+    '..kDDDDDDk..',
+    '...kDDDDk...',
+    '....kkkk....',
+  ],
+  // 12x12 Ember Fireball Power-Up
+  fireball_pickup: [
+    '.....kk.....',
+    '....kqqk....',
+    '...kqyyqk...',
+    '..kqqyyqqk..',
+    '.kqoywwwyqk.',
+    '.kqoywwwyqk.',
+    'kQqoyyyyoqQk',
+    'kQqqooooqqQk',
+    '.kQQooooQQk.',
+    '..kQQQQQQk..',
+    '...kQkkQk...',
+    '....kkkk....',
+  ],
+  // 12x12 Hidden Relic (Sun/Star Medallion)
+  relic: [
+    '...kkkkkk...',
+    '..kxxxxxxk..',
+    '.kxxyyyyxXk.',
+    'kxxywyywyyXk',
+    'kxxyyyyyyyXk',
+    'kxXydwwdyXkk',
+    'kxXyddddyXXk',
+    '.kxXyyyyXXk.',
+    '..kXXXXXXk..',
+    '...kXXXXk...',
+    '....kXXk....',
+    '.....kk.....',
+  ],
+  // 8x8 Spinning Fireball Projectile
+  fireball_0: [
+    '..kkkk..',
+    '.kqyyqk.',
+    'kqywwyqk',
+    'koywwyok',
+    'kqoyyoqk',
+    'kQQooQQk',
+    '.kQQQQk.',
+    '..kkkk..',
+  ],
+  fireball_1: [
+    '..k..k..',
+    '.kqyqyk.',
+    'kqywwqyk',
+    'koyyywok',
+    'kQQoyQQk',
+    '.kQooQk.',
+    '..kQQk..',
+    '...kk...',
+  ],
 };
 
 const cache = new Map<string, HTMLCanvasElement>();
 
-function bakeSprite(name: string, flipX = false): HTMLCanvasElement {
-  const key = `${name}:${flipX ? '1' : '0'}`;
+function bakeSprite(name: string, flipX = false, paletteOverrides?: Record<string, string>, cacheSuffix = ''): HTMLCanvasElement {
+  const key = `${name}:${flipX ? '1' : '0'}:${cacheSuffix}`;
   const existing = cache.get(key);
   if (existing) return existing;
 
@@ -496,7 +710,7 @@ function bakeSprite(name: string, flipX = false): HTMLCanvasElement {
     for (let x = 0; x < w; x++) {
       const ch = row[x];
       if (!ch || ch === '.') continue;
-      const color = PALETTE[ch];
+      const color = paletteOverrides?.[ch] ?? PALETTE[ch];
       if (!color || color === 'transparent') continue;
       ctx.fillStyle = color;
       const drawX = flipX ? w - 1 - x : x;
@@ -515,8 +729,18 @@ export function drawSprite(
   y: number,
   flipX = false,
   alpha = 1,
+  armorId?: ArmorPaletteId,
 ): void {
-  const img = bakeSprite(name, flipX);
+  let overrides: Record<string, string> | undefined;
+  let suffix = '';
+  if (armorId && armorId !== 'crimson') {
+    const armor = ARMOR_PALETTES.find((p) => p.id === armorId);
+    if (armor) {
+      overrides = armor.overrides;
+      suffix = armorId;
+    }
+  }
+  const img = bakeSprite(name, flipX, overrides, suffix);
   const rx = Math.round(x);
   const ry = Math.round(y);
   if (alpha < 1) {
@@ -527,6 +751,58 @@ export function drawSprite(
   } else {
     ctx.drawImage(img, rx, ry);
   }
+}
+
+const MINI_BOSS_PALETTES: Record<Exclude<BossVariant, 'citadel'>, Record<string, string>> = {
+  meadow: {
+    z: '#4d8c78',
+    Z: '#266b43',
+    s: '#a7f070',
+    x: '#7ee072',
+    y: '#fff6bd',
+    q: '#fee761',
+    o: '#784421',
+  },
+  canyon: {
+    z: '#c46c50',
+    Z: '#823624',
+    s: '#f7c56a',
+    x: '#ff9f40',
+    y: '#fff6c4',
+    q: '#ff5e3a',
+    o: '#521e18',
+  },
+  spire: {
+    z: '#52628f',
+    Z: '#2b345c',
+    s: '#a8f2ff',
+    x: '#64e3ff',
+    y: '#eef2ff',
+    q: '#d978c4',
+    o: '#1b2242',
+  },
+};
+
+export function drawBossSprite(
+  ctx: CanvasRenderingContext2D,
+  variant: BossVariant,
+  frame: number,
+  x: number,
+  y: number,
+  flipX: boolean,
+): void {
+  if (variant === 'citadel') {
+    drawSprite(ctx, `boss_${frame}`, x, y, flipX);
+    return;
+  }
+  const img = bakeSprite(`miniboss_${frame}`, flipX, MINI_BOSS_PALETTES[variant], `mb_${variant}`);
+  ctx.drawImage(img, Math.round(x), Math.round(y));
+}
+
+export function getHeroPreviewDataUrl(armorId: ArmorPaletteId): string {
+  const armor = ARMOR_PALETTES.find((p) => p.id === armorId) ?? ARMOR_PALETTES[0];
+  const img = bakeSprite('hero_idle_0', false, armor.overrides, armor.id);
+  return img.toDataURL();
 }
 
 export function drawHeartIcon(
