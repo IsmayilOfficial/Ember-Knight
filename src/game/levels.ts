@@ -2,10 +2,11 @@ import type { LevelDefinition } from './types';
 
 // Each grid row is 16px tall, 12 rows = 192px (camera shows 180px vertically).
 // Tile legend:
-// . empty    # top ground   = solid fill   B bridge/one-way   ^ spikes
-// C crate    D cracked    S spring       K checkpoint   G goal banner      T torch
-// P player   o coin       g gem          h heart        A shield           F fireball
-// R relic    e slime      b bat          r beetle       w flame wisp       X boss
+// . empty    # top ground   = solid fill   B bridge/one-way   V crumbling bridge
+// L turret   ^ spikes       C crate        D cracked          S spring
+// K checkpt  G goal banner  T torch        P player           o coin
+// g gem      h heart        A shield       F fireball         R relic
+// e slime    b bat          r beetle       w flame wisp       M mini-boss  X boss
 
 export const LEVELS: LevelDefinition[] = [
   {
@@ -195,8 +196,8 @@ export const LEVELS: LevelDefinition[] = [
       '................................................................', // 2
       '...............######...........................................', // 3
       '...............D..R.=.........................A.................', // 4
-      '..............BBBBBBB........F......T.......BBBB...BBBB......T..', // 5
-      '.....o..o..................T...o.o..#...o.o..............g...#..', // 6
+      '..............BBBBBBB........F......T.......BVVB...BVVB......T..', // 5
+      '.....o..o..................T...o.o..L...o.o..............g...#..', // 6
       '..P..####..r..C..^..h..K..###..###..=...###..S...X...S..###..G..', // 7
       '####..==..####.###.###.##.###..===..=...===.#############==.###.', // 8
       '====..==..====.===.===.==.===..===..=...===.===============.===.', // 9
@@ -204,6 +205,55 @@ export const LEVELS: LevelDefinition[] = [
       '====..==..====.===.===.==.===..===..=...===.===============.===.', // 11
     ],
     // We place the Crown Golem in the boss arena via code-verified position (col 49, row 6.5)
+  },
+  {
+    id: 5,
+    name: 'Obsidian Caldera',
+    subtitle: 'Volcanic Finale',
+    parTime: 76,
+    relicName: 'Phoenix Crest',
+    theme: {
+      id: 'volcano',
+      skyTop: '#1f0b14',
+      skyMid: '#4f161d',
+      skyBottom: '#a8321e',
+      sunColor: '#ff9f40',
+      sunGlow: '#ff4f2b',
+      mountainFar: '#3d141c',
+      mountainNear: '#260b12',
+      cloudColor: '#6b2226',
+      cloudShadow: '#3b1118',
+      topTileMain: '#52404a',
+      topTileHi: '#ff6e4a',
+      topTileDark: '#2e2129',
+      fillMain: '#382933',
+      fillAlt: '#2b1e26',
+      fillDark: '#181017',
+      bridgeMain: '#d96b38',
+      bridgeDark: '#782d1a',
+      hasStars: true,
+      starColor: '#ffb878',
+      musicIndex: 4,
+      accentColor: '#ff5e3a',
+    },
+    grid: [
+      //01234567890123456789012345678901234567890123456789012345678901234567890123456789
+      '................................................................................', // 0
+      '................................................................................', // 1
+      '..............................#######...........................................', // 2
+      '..............................D..R..=...........................................', // 3
+      '.......................F......BBBBBBB....g...A..................................', // 4
+      '................VVV...BBB...............w...BBB..............BBBB....BBBB.......', // 5
+      '......oo..o.o............................o............T.....T.............T.....', // 6
+      '..P........r.....^^^..C...L.S......K..........r..L....h....S.......X......S..G..', // 7
+      '######VV#####..######.########..#####....#########.VV.#.VV.###################..', // 8
+      '======..=====..======.========..=====....=========.==.=.==.===================..', // 9
+      '======..=====..======.========..=====....=========.==.=.==.===================..', // 10
+      '======..=====..======.========..=====....=========.==.=.==.===================..', // 11
+    ],
+    movingPlatforms: [
+      { tx: 37, ty: 8, endTx: 39, endTy: 7, widthTiles: 2, speed: 0.78 },
+    ],
   },
 ];
 
@@ -279,9 +329,9 @@ export const BOSS_RUSH_LEVELS: LevelDefinition[] = [
   {
     id: 104,
     name: 'Crown Golem',
-    subtitle: 'Boss Rush · Final Round',
+    subtitle: 'Boss Rush · Round 4',
     relicName: '',
-    parTime: 38,
+    parTime: 36,
     theme: LEVELS[3].theme,
     grid: [
       '........................',
@@ -290,6 +340,28 @@ export const BOSS_RUSH_LEVELS: LevelDefinition[] = [
       '........................',
       '....BBBB........BBBB....',
       '....h..............F....',
+      '..T..................T..',
+      '..P...S....X.....S...G..',
+      '########################',
+      '========================',
+      '========================',
+      '========================',
+    ],
+  },
+  {
+    id: 105,
+    name: 'Ember Wyrm',
+    subtitle: 'Boss Rush · Final Round',
+    relicName: '',
+    parTime: 42,
+    theme: LEVELS[4].theme,
+    grid: [
+      '........................',
+      '........................',
+      '........................',
+      '........................',
+      '....BVVB........BVVB....',
+      '....A..............h....',
       '..T..................T..',
       '..P...S....X.....S...G..',
       '########################',
@@ -328,7 +400,8 @@ export function generateEndlessFloor(floor: number): LevelDefinition {
     rows[7][cols - 6] = 'S';
     rows[4][7] = floor % 2 === 0 ? 'A' : 'F';
     rows[4][cols - 8] = 'h';
-    rows[7][13] = (floor / 5) % 2 === 0 ? 'X' : 'M';
+    rows[7][13] =
+      themeLevel.theme.id === 'volcano' || themeLevel.theme.id === 'citadel' ? 'X' : 'M';
     rows[7][cols - 3] = 'G';
     rows[6][2] = 'T';
     rows[6][cols - 3] = 'T';
@@ -394,10 +467,16 @@ export function generateEndlessFloor(floor: number): LevelDefinition {
         } else {
           rows[height - 1][mid] = pick;
         }
+      } else if (segLen >= 4 && floor >= 2 && rand() < 0.28) {
+        rows[height - 1][mid] = 'L';
       } else if (segLen >= 4 && rand() < 0.45) {
         rows[height - 1][mid] = 'C';
       } else if (segLen >= 4 && floor >= 2 && rand() < 0.35) {
         rows[height - 1][mid] = '^';
+      }
+
+      if (floor >= 2 && segLen >= 3 && rand() < 0.25) {
+        rows[height][cursor] = 'V';
       }
 
       if (height === 8 && rand() < 0.22) {

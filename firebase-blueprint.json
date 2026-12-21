@@ -1,0 +1,159 @@
+{
+  "entities": {
+    "SpeedrunScore": {
+      "title": "SpeedrunScore",
+      "description": "A player's best campaign completion record on the global speedrun leaderboard.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID of the knight."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9 _\\-\\.]+$",
+          "description": "Public knight display name (no PII)."
+        },
+        "armorId": {
+          "type": "string",
+          "enum": ["crimson", "azure", "emerald", "solar", "obsidian"],
+          "maxLength": 16,
+          "description": "Equipped knight armor palette ID."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["normal", "hard"],
+          "maxLength": 8,
+          "description": "Campaign difficulty mode."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Run total score."
+        },
+        "timeSec": {
+          "type": "number",
+          "description": "Total campaign clear time in seconds."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the record update."
+        }
+      },
+      "required": ["uid", "displayName", "armorId", "difficulty", "score", "timeSec", "updatedAt"]
+    },
+    "BossRushScore": {
+      "title": "BossRushScore",
+      "description": "A player's fastest 4-round Boss Rush gauntlet completion record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID of the knight."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9 _\\-\\.]+$",
+          "description": "Public knight display name (no PII)."
+        },
+        "armorId": {
+          "type": "string",
+          "enum": ["crimson", "azure", "emerald", "solar", "obsidian"],
+          "maxLength": 16,
+          "description": "Equipped knight armor palette ID."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["normal", "hard"],
+          "maxLength": 8,
+          "description": "Gauntlet difficulty mode."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Boss Rush total score."
+        },
+        "timeSec": {
+          "type": "number",
+          "description": "Total Boss Rush clear time in seconds."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the record update."
+        }
+      },
+      "required": ["uid", "displayName", "armorId", "difficulty", "score", "timeSec", "updatedAt"]
+    },
+    "EndlessScore": {
+      "title": "EndlessScore",
+      "description": "A player's deepest Endless Tower ascent record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID of the knight."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9 _\\-\\.]+$",
+          "description": "Public knight display name (no PII)."
+        },
+        "armorId": {
+          "type": "string",
+          "enum": ["crimson", "azure", "emerald", "solar", "obsidian"],
+          "maxLength": 16,
+          "description": "Equipped knight armor palette ID."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["normal", "hard"],
+          "maxLength": 8,
+          "description": "Endless Tower difficulty mode."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Best Endless Tower score."
+        },
+        "floor": {
+          "type": "integer",
+          "description": "Highest Endless Tower floor reached."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the record update."
+        }
+      },
+      "required": ["uid", "displayName", "armorId", "difficulty", "score", "floor", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/speedrun_scores/{playerId}": {
+      "schema": { "$ref": "#/entities/SpeedrunScore" },
+      "description": "Global Campaign Speedrun leaderboard keyed by player UID."
+    },
+    "/boss_rush_scores/{playerId}": {
+      "schema": { "$ref": "#/entities/BossRushScore" },
+      "description": "Global Boss Rush gauntlet leaderboard keyed by player UID."
+    },
+    "/endless_scores/{playerId}": {
+      "schema": { "$ref": "#/entities/EndlessScore" },
+      "description": "Global Endless Tower depth leaderboard keyed by player UID."
+    }
+  }
+}

@@ -72,7 +72,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'full_vault',
     title: 'Royal Mint',
-    description: 'Collect every coin across all four worlds.',
+    description: 'Collect every coin across all five worlds.',
     category: 'collection',
     points: 400,
     accent: '#ffca3a',
@@ -117,7 +117,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'flawless_boss',
     title: 'Untouchable',
-    description: 'Defeat the Crown Golem without taking damage.',
+    description: 'Defeat the Crown Golem or Ember Wyrm without taking damage.',
     category: 'mastery',
     points: 500,
     accent: '#ff6e4a',
@@ -126,7 +126,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'hard_victory',
     title: 'Ember Legend',
-    description: 'Conquer all four worlds on Hard Mode.',
+    description: 'Conquer all five worlds on Hard Mode.',
     category: 'mastery',
     points: 500,
     accent: '#ff5e3a',
@@ -162,7 +162,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'all_relics',
     title: 'Grand Archivist',
-    description: 'Recover all four hidden relics across the kingdom.',
+    description: 'Recover all five hidden relics across the kingdom.',
     category: 'collection',
     points: 500,
     accent: '#3acbe8',
@@ -180,7 +180,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'boss_rusher',
     title: 'Gauntlet Champion',
-    description: 'Defeat all four guardians in Boss Rush mode.',
+    description: 'Defeat all five guardians in Boss Rush mode.',
     category: 'speed',
     points: 400,
     accent: '#ffca3a',
@@ -194,6 +194,33 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     points: 450,
     accent: '#a7f070',
     icon: 'trophy',
+  },
+  {
+    id: 'volcano_slayer',
+    title: 'Wyrm Vanquisher',
+    description: 'Defeat the Ember Wyrm in Obsidian Caldera.',
+    category: 'combat',
+    points: 400,
+    accent: '#ff5e3a',
+    icon: 'flame',
+  },
+  {
+    id: 'pogo_master',
+    title: 'Sky Pogo',
+    description: 'Bounce off a foe, crate, or spike using Down + Slash.',
+    category: 'combat',
+    points: 200,
+    accent: '#fff6bd',
+    icon: 'bolt',
+  },
+  {
+    id: 'ng_plus_victory',
+    title: 'Ashen Paragon',
+    description: 'Conquer all five worlds in New Game Plus.',
+    category: 'mastery',
+    points: 600,
+    accent: '#ffca3a',
+    icon: 'crown',
   },
 ];
 
@@ -223,10 +250,10 @@ export function loadAchievementState(): AchievementState {
       }
     }
     const perfectedCoinStages = Array.isArray(parsed.perfectedCoinStages)
-      ? [...new Set(parsed.perfectedCoinStages.filter((n) => typeof n === 'number' && n >= 0 && n < 4))]
+      ? [...new Set(parsed.perfectedCoinStages.filter((n) => typeof n === 'number' && n >= 0 && n < 5))]
       : [];
     const foundRelics = Array.isArray(parsed.foundRelics)
-      ? [...new Set(parsed.foundRelics.filter((n) => typeof n === 'number' && n >= 0 && n < 4))]
+      ? [...new Set(parsed.foundRelics.filter((n) => typeof n === 'number' && n >= 0 && n < 5))]
       : [];
     return { unlocked, perfectedCoinStages, foundRelics };
   } catch {

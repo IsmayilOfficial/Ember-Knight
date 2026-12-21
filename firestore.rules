@@ -1,0 +1,104 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedUser() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(playerId) {
+      return isVerifiedUser() && request.auth.uid == playerId;
+    }
+
+    function isValidArmor(armorId) {
+      return armorId is string && armorId.size() <= 16 && armorId in ['crimson', 'azure', 'emerald', 'solar', 'obsidian'];
+    }
+
+    function isValidDifficulty(diff) {
+      return diff is string && diff.size() <= 8 && diff in ['normal', 'hard'];
+    }
+
+    function isValidDisplayName(name) {
+      return name is string && name.size() >= 1 && name.size() <= 24 && name.matches('^[a-zA-Z0-9 _\\-\\.]+$');
+    }
+
+    function isValidTimeLeaderboardEntry(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'armorId', 'difficulty', 'score', 'timeSec', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'armorId', 'difficulty', 'score', 'timeSec', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        isValidDisplayName(data.displayName) &&
+        isValidArmor(data.armorId) &&
+        isValidDifficulty(data.difficulty) &&
+        data.score is int && data.score >= 0 && data.score <= 9999999 &&
+        data.timeSec is number && data.timeSec >= 0.5 && data.timeSec <= 36000 &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidEndlessEntry(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'armorId', 'difficulty', 'score', 'floor', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'armorId', 'difficulty', 'score', 'floor', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        isValidDisplayName(data.displayName) &&
+        isValidArmor(data.armorId) &&
+        isValidDifficulty(data.difficulty) &&
+        data.score is int && data.score >= 0 && data.score <= 9999999 &&
+        data.floor is int && data.floor >= 1 && data.floor <= 9999 &&
+        data.updatedAt == request.time;
+    }
+
+    // Campaign Speedrun Leaderboard
+    match /speedrun_scores/{playerId} {
+      allow get: if isValidId(playerId) && existing().uid is string;
+      allow list: if existing().timeSec >= 0.5;
+      allow create: if isValidId(playerId) && isOwner(playerId) && isValidTimeLeaderboardEntry(incoming());
+      allow update: if isValidId(playerId) && isOwner(playerId) && isValidTimeLeaderboardEntry(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().timeSec <= existing().timeSec &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'armorId', 'difficulty', 'score', 'timeSec', 'updatedAt']);
+      allow delete: if isValidId(playerId) && isOwner(playerId);
+    }
+
+    // Boss Rush Leaderboard
+    match /boss_rush_scores/{playerId} {
+      allow get: if isValidId(playerId) && existing().uid is string;
+      allow list: if existing().timeSec >= 0.5;
+      allow create: if isValidId(playerId) && isOwner(playerId) && isValidTimeLeaderboardEntry(incoming());
+      allow update: if isValidId(playerId) && isOwner(playerId) && isValidTimeLeaderboardEntry(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().timeSec <= existing().timeSec &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'armorId', 'difficulty', 'score', 'timeSec', 'updatedAt']);
+      allow delete: if isValidId(playerId) && isOwner(playerId);
+    }
+
+    // Endless Tower Leaderboard
+    match /endless_scores/{playerId} {
+      allow get: if isValidId(playerId) && existing().uid is string;
+      allow list: if existing().floor >= 1;
+      allow create: if isValidId(playerId) && isOwner(playerId) && isValidEndlessEntry(incoming());
+      allow update: if isValidId(playerId) && isOwner(playerId) && isValidEndlessEntry(incoming()) &&
+        incoming().uid == existing().uid &&
+        (incoming().floor > existing().floor || (incoming().floor == existing().floor && incoming().score >= existing().score)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'armorId', 'difficulty', 'score', 'floor', 'updatedAt']);
+      allow delete: if isValidId(playerId) && isOwner(playerId);
+    }
+  }
+}

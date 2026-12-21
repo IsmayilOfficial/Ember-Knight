@@ -114,13 +114,67 @@ const STAGE_TRACKS: StageTrack[] = [
       'D2', 'A2', 'D3', 'R', 'D2', 'R', 'R', 'R',
     ],
   },
+  // Stage 5: Obsidian Caldera — volcanic march
+  {
+    bpm: 162,
+    lead: [
+      'E5', 'R', 'Eb5', 'E5', 'G5', 'R', 'F5', 'E5',
+      'C5', 'R', 'B4', 'C5', 'E5', 'R', 'D5', 'C5',
+      'B4', 'R', 'E5', 'G5', 'A5', 'R', 'G5', 'F5',
+      'E5', 'Eb5', 'E5', 'B4', 'B4', 'R', 'R', 'R',
+      'G5', 'R', 'F5', 'E5', 'F5', 'R', 'E5', 'D5',
+      'E5', 'R', 'C5', 'A4', 'B4', 'R', 'E5', 'R',
+      'C5', 'D5', 'E5', 'G5', 'F5', 'E5', 'Eb5', 'B4',
+      'E5', 'R', 'B4', 'R', 'E5', 'R', 'R', 'R',
+    ],
+    bass: [
+      'E2', 'E2', 'B2', 'R', 'E2', 'E2', 'B2', 'R',
+      'C3', 'R', 'G2', 'R', 'A2', 'R', 'E2', 'R',
+      'B2', 'R', 'F2', 'R', 'C3', 'R', 'G2', 'R',
+      'E2', 'E2', 'B2', 'R', 'B2', 'R', 'B2', 'R',
+      'C3', 'R', 'G2', 'R', 'D3', 'R', 'A2', 'R',
+      'E2', 'R', 'A2', 'R', 'B2', 'R', 'E2', 'R',
+      'A2', 'R', 'E3', 'R', 'B2', 'R', 'B2', 'R',
+      'E2', 'B2', 'E3', 'R', 'E2', 'R', 'R', 'R',
+    ],
+  },
+  // Track 5: Dedicated 8-bit Boss Battle Theme
+  {
+    bpm: 176,
+    lead: [
+      'A5', 'E5', 'C5', 'E5', 'A5', 'G5', 'F5', 'E5',
+      'D5', 'F5', 'A5', 'F5', 'E5', 'D5', 'C5', 'B4',
+      'A4', 'C5', 'E5', 'A5', 'G5', 'E5', 'F5', 'D5',
+      'E5', 'Ab5', 'B5', 'E5', 'E5', 'R', 'R', 'R',
+      'C6', 'B5', 'A5', 'G5', 'F5', 'E5', 'D5', 'C5',
+      'D5', 'F5', 'A5', 'G5', 'F5', 'E5', 'D5', 'B4',
+      'A4', 'C5', 'E5', 'A5', 'B5', 'A5', 'Ab5', 'E5',
+      'A5', 'E5', 'C5', 'B4', 'A4', 'R', 'R', 'R',
+    ],
+    bass: [
+      'A2', 'A2', 'E3', 'A2', 'A2', 'A2', 'E3', 'A2',
+      'D3', 'D3', 'A2', 'D3', 'G2', 'G2', 'D3', 'G2',
+      'F2', 'F2', 'C3', 'F2', 'D3', 'D3', 'A2', 'D3',
+      'E2', 'E2', 'B2', 'E2', 'E2', 'B2', 'E3', 'R',
+      'A2', 'A2', 'E3', 'A2', 'F2', 'F2', 'C3', 'F2',
+      'D3', 'D3', 'A2', 'D3', 'G2', 'G2', 'B2', 'G2',
+      'F2', 'F2', 'C3', 'F2', 'E2', 'E2', 'B2', 'E2',
+      'A2', 'E3', 'A2', 'E2', 'A2', 'R', 'R', 'R',
+    ],
+  },
 ];
+
+import type { BossVariant } from './types';
 
 export class RetroAudioEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private sfxGain: GainNode | null = null;
+  private musicGain: GainNode | null = null;
   private sfxMuted = false;
   private musicMuted = false;
+  private sfxVolume = 0.85;
+  private musicVolume = 0.75;
   private musicTimer: number | null = null;
   private musicStep = 0;
   private currentTrack = 0;
@@ -131,6 +185,12 @@ export class RetroAudioEngine {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
+      this.sfxGain = this.ctx.createGain();
+      this.musicGain = this.ctx.createGain();
+      this.sfxGain.gain.value = this.sfxMuted ? 0 : this.sfxVolume;
+      this.musicGain.gain.value = this.musicMuted ? 0 : this.musicVolume;
+      this.sfxGain.connect(this.ctx.destination);
+      this.musicGain.connect(this.ctx.destination);
       this.createNoiseBuffer();
     }
     if (this.ctx.state === 'suspended') {
@@ -140,14 +200,34 @@ export class RetroAudioEngine {
 
   public setSfxMuted(muted: boolean): void {
     this.sfxMuted = muted;
+    if (this.sfxGain && this.ctx) {
+      this.sfxGain.gain.setValueAtTime(muted ? 0 : this.sfxVolume, this.ctx.currentTime);
+    }
   }
 
   public setMusicMuted(muted: boolean): void {
     this.musicMuted = muted;
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setValueAtTime(muted ? 0 : this.musicVolume, this.ctx.currentTime);
+    }
     if (muted) {
       this.stopMusicLoop();
     } else if (this.musicPlaying) {
       this.startMusicLoop();
+    }
+  }
+
+  public setSfxVolume(volume: number): void {
+    this.sfxVolume = Math.max(0, Math.min(1, volume));
+    if (this.sfxGain && this.ctx) {
+      this.sfxGain.gain.setValueAtTime(this.sfxMuted ? 0 : this.sfxVolume, this.ctx.currentTime);
+    }
+  }
+
+  public setMusicVolume(volume: number): void {
+    this.musicVolume = Math.max(0, Math.min(1, volume));
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setValueAtTime(this.musicMuted ? 0 : this.musicVolume, this.ctx.currentTime);
     }
   }
 
@@ -200,20 +280,20 @@ export class RetroAudioEngine {
       if (leadNote !== 'R') {
         const freq = NOTE_FREQS[leadNote];
         if (freq) {
-          this.playTone(freq, freq, dur, 'square', 0.032, now);
+          this.playTone(freq, freq, dur, 'square', 0.032, now, 'music');
         }
       }
       if (bassNote !== 'R') {
         const freq = NOTE_FREQS[bassNote];
         if (freq) {
-          this.playTone(freq, freq, dur * 0.95, 'triangle', 0.065, now);
+          this.playTone(freq, freq, dur * 0.95, 'triangle', 0.065, now, 'music');
         }
       }
       // Subtle 8-bit hi-hat tick on off-beats
       if (idx % 2 === 1) {
-        this.playNoise(0.025, 0.015, 3800, now);
+        this.playNoise(0.025, 0.015, 3800, now, 'music');
       } else if (idx % 4 === 0) {
-        this.playTone(115, 48, 0.06, 'triangle', 0.055, now);
+        this.playTone(115, 48, 0.06, 'triangle', 0.055, now, 'music');
       }
       this.musicStep += 1;
     }, stepMs);
@@ -245,6 +325,7 @@ export class RetroAudioEngine {
     type: OscillatorType,
     volume: number,
     startTime?: number,
+    channel: 'sfx' | 'music' = 'sfx',
   ): void {
     if (!this.ctx) return;
     const now = startTime ?? this.ctx.currentTime;
@@ -258,12 +339,19 @@ export class RetroAudioEngine {
     gain.gain.setValueAtTime(volume, now);
     gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    const dest = channel === 'music' ? this.musicGain ?? this.ctx.destination : this.sfxGain ?? this.ctx.destination;
+    gain.connect(dest);
     osc.start(now);
     osc.stop(now + duration + 0.01);
   }
 
-  private playNoise(duration: number, volume: number, highpassHz = 1200, startTime?: number): void {
+  private playNoise(
+    duration: number,
+    volume: number,
+    highpassHz = 1200,
+    startTime?: number,
+    channel: 'sfx' | 'music' = 'sfx',
+  ): void {
     if (!this.ctx || !this.noiseBuffer) return;
     const now = startTime ?? this.ctx.currentTime;
     const source = this.ctx.createBufferSource();
@@ -276,7 +364,8 @@ export class RetroAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
     source.connect(filter);
     filter.connect(gain);
-    gain.connect(this.ctx.destination);
+    const dest = channel === 'music' ? this.musicGain ?? this.ctx.destination : this.sfxGain ?? this.ctx.destination;
+    gain.connect(dest);
     source.start(now);
     source.stop(now + duration + 0.01);
   }
@@ -495,6 +584,70 @@ export class RetroAudioEngine {
     ];
     for (const [n, offset, dur] of notes) {
       this.playTone(NOTE_FREQS[n], NOTE_FREQS[n], dur, 'square', 0.06, now + offset);
+    }
+  }
+
+  public playPogo(): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.playTone(390, 920, 0.11, 'triangle', 0.085, now);
+    this.playTone(580, 1180, 0.09, 'square', 0.05, now + 0.02);
+  }
+
+  public playDashStrike(): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.playNoise(0.11, 0.1, 2400, now);
+    this.playTone(840, 240, 0.12, 'sawtooth', 0.075, now);
+    this.playTone(520, 980, 0.08, 'square', 0.045, now + 0.02);
+  }
+
+  public playCrumble(): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.playNoise(0.12, 0.075, 450, now);
+    this.playTone(150, 62, 0.12, 'triangle', 0.08, now);
+  }
+
+  public playTurretFire(): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.playTone(460, 165, 0.1, 'square', 0.06, now);
+    this.playNoise(0.07, 0.045, 1400, now);
+  }
+
+  public playBossTelegraph(variant: BossVariant): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (variant === 'spire') {
+      this.playTone(440, 880, 0.16, 'triangle', 0.075, now);
+      this.playTone(660, 1180, 0.14, 'square', 0.045, now + 0.05);
+    } else if (variant === 'canyon') {
+      this.playTone(170, 320, 0.18, 'sawtooth', 0.08, now);
+    } else if (variant === 'meadow') {
+      this.playTone(260, 520, 0.15, 'square', 0.065, now);
+    } else if (variant === 'volcano') {
+      this.playTone(140, 480, 0.18, 'sawtooth', 0.085, now);
+      this.playTone(280, 660, 0.16, 'square', 0.055, now + 0.06);
+    } else {
+      this.playTone(190, 420, 0.12, 'square', 0.075, now);
+      this.playTone(280, 560, 0.14, 'sawtooth', 0.055, now + 0.08);
+    }
+  }
+
+  public playBossCast(variant: BossVariant): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (variant === 'spire') {
+      this.playTone(880, 340, 0.14, 'square', 0.065, now);
+    } else if (variant === 'meadow') {
+      this.playTone(360, 150, 0.12, 'triangle', 0.08, now);
+    } else if (variant === 'volcano') {
+      this.playNoise(0.16, 0.1, 600, now);
+      this.playTone(290, 95, 0.18, 'sawtooth', 0.085, now);
+    } else {
+      this.playNoise(0.11, 0.085, 800, now);
+      this.playTone(240, 110, 0.13, 'sawtooth', 0.07, now);
     }
   }
 }

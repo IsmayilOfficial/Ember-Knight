@@ -33,6 +33,7 @@ interface GameCanvasProps {
   onGamepadChange?: (name: string | null) => void;
   initialHighScore: number;
   difficulty: Difficulty;
+  newGamePlus: boolean;
   armorId: ArmorPaletteId;
   keyBindings: KeyBindings;
   suspendKeyboard?: boolean;
@@ -50,6 +51,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   onGamepadChange,
   initialHighScore,
   difficulty,
+  newGamePlus,
   armorId,
   keyBindings,
   suspendKeyboard = false,
@@ -95,6 +97,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       (event) => callbacksRef.current.onMilestone?.(event),
     );
     engine.setArmor(armorId);
+    engine.setDifficulty(difficulty);
+    engine.setNewGamePlus(newGamePlus);
     engineRef.current = engine;
     callbacksRef.current.onEngineReady(engine);
     engine.start();
@@ -110,6 +114,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   }, [difficulty]);
 
   useEffect(() => {
+    engineRef.current?.setNewGamePlus(newGamePlus);
+  }, [newGamePlus]);
+
+  useEffect(() => {
     engineRef.current?.setArmor(armorId);
   }, [armorId]);
 
@@ -121,6 +129,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       attack: false,
       dash: false,
     };
+    let downKeyDown = false;
 
     const padState: Record<KeyAction, boolean> = {
       left: false,
@@ -129,12 +138,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       attack: false,
       dash: false,
     };
+    let downPadDown = false;
 
     const syncInput = () => {
       const ext = externalInputRef.current;
       engineRef.current?.setInput({
         left: Boolean(keyState.left || padState.left || ext.left),
         right: Boolean(keyState.right || padState.right || ext.right),
+        down: Boolean(downKeyDown || downPadDown || ext.down),
         jump: Boolean(keyState.jump || padState.jump || ext.jump),
         attack: Boolean(keyState.attack || padState.attack || ext.attack),
         dash: Boolean(keyState.dash || padState.dash || ext.dash),
@@ -202,6 +213,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
+      if (code === 'ArrowDown' || code === 'KeyS') {
+        downKeyDown = true;
+      }
       for (const action of resolveActions(code)) {
         keyState[action] = true;
       }
@@ -210,6 +224,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const onKeyUp = (e: KeyboardEvent) => {
       const code = e.code;
+      if (code === 'ArrowDown' || code === 'KeyS') {
+        downKeyDown = false;
+      }
       for (const action of resolveActions(code)) {
         keyState[action] = false;
       }
@@ -219,6 +236,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const onBlur = () => {
       keyState.left = false;
       keyState.right = false;
+      downKeyDown = false;
       keyState.jump = false;
       keyState.attack = false;
       keyState.dash = false;
@@ -242,9 +260,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       if (pad) {
         const axisX = pad.axes[0] ?? 0;
+        const axisY = pad.axes[1] ?? 0;
         const dpadLeft = Boolean(pad.buttons[14]?.pressed);
         const dpadRight = Boolean(pad.buttons[15]?.pressed);
         const dpadUp = Boolean(pad.buttons[12]?.pressed);
+        const dpadDown = Boolean(pad.buttons[13]?.pressed);
         const btnA = Boolean(pad.buttons[0]?.pressed);
         const btnB = Boolean(pad.buttons[1]?.pressed);
         const btnX = Boolean(pad.buttons[2]?.pressed);
@@ -255,6 +275,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         padState.left = dpadLeft || axisX < -0.32;
         padState.right = dpadRight || axisX > 0.32;
+        downPadDown = dpadDown || axisY > 0.45;
         padState.jump = btnA || dpadUp;
         padState.attack = btnX;
         padState.dash = btnB || btnRB || btnRT;
@@ -286,12 +307,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       } else if (
         padState.left ||
         padState.right ||
+        downPadDown ||
         padState.jump ||
         padState.attack ||
         padState.dash
       ) {
         padState.left = false;
         padState.right = false;
+        downPadDown = false;
         padState.jump = false;
         padState.attack = false;
         padState.dash = false;

@@ -465,6 +465,59 @@ const SPRITES: Record<string, string[]> = {
     '...kkkkkkk....kkkkkkk...',
     '........................',
   ],
+  // 24x24 Ember Wyrm Boss (Stage 5 Volcanic Finale)
+  wyrm_0: [
+    '...kk..............kk...',
+    '..krrk....kkkk....krrk..',
+    '..krRrk..kRRRRk..krRrk..',
+    '...krrkkkrrrrrrkkkrrk...',
+    '....kRRRRrrrrrrRRRRk....',
+    '...kRrrkkyykrrkkyykRrk..',
+    '..kRrrrkqqwkrrkqqwkrrRk.',
+    '..kRrrrrkkrrrrrrkkrrrrk.',
+    '.kkRrrrrrrrooooorrrrrRkk',
+    'kRRrkRRRRkkkkkkkkRRRRkrk',
+    'kRrrkRqqqkoooooookqqqkrk',
+    'kRrkRqqyykqqqqqqqkyyqkRk',
+    '.kk.kRqqokqyyyyyqkqqRkRk',
+    '....kRrrrkqyyyyyqkrrrkk.',
+    '...kRRrrrkqoooooqkrrrRk.',
+    '..kRRrrrrkRRRRRRRkrrrrRk',
+    '..kRkrrrrrRRRRRRRrrrrRk.',
+    '..kk.kRRRRk.....kRRRRkk.',
+    '.....kRRrrk.....krrRRk..',
+    '....kRRrrrk.....krrrRRk.',
+    '....kRRRRRk.....kRRRRRk.',
+    '...kxxkxxk.......kxxkxxk',
+    '...kkkkkkk.......kkkkkkk',
+    '........................',
+  ],
+  wyrm_1: [
+    '........................',
+    '...kk..............kk...',
+    '..krrk....kkkk....krrk..',
+    '..krRrk..kRRRRk..krRrk..',
+    '...krrkkkrrrrrrkkkrrk...',
+    '....kRRRRrrrrrrRRRRk....',
+    '...kRrrkkyykrrkkyykRrk..',
+    '..kRrrrkqqwkrrkqqwkrrRk.',
+    '..kRrrrrkkrrrrrrkkrrrrk.',
+    '.kkRrrrrrrrooooorrrrrRkk',
+    'kRRrkRRRRkkkkkkkkRRRRkrk',
+    'kRrrkRqqqkoooooookqqqkrk',
+    'kRrkRqqyykqqqqqqqkyyqkRk',
+    '.kk.kRqqokqyyyyyqkqqRkRk',
+    '....kRrrrkqyyyyyqkrrrkk.',
+    '...kRRrrrkqoooooqkrrrRk.',
+    '..kRRrrrrkRRRRRRRkrrrrRk',
+    '..kk.kRRRRk.....kRRRRkk.',
+    '.....kRRrrk.....krrRRk..',
+    '....kRRrrrk.....krrrRRk.',
+    '....kRRRRRk.....kRRRRRk.',
+    '...kxxkxxk.......kxxkxxk',
+    '...kkkkkkk.......kkkkkkk',
+    '........................',
+  ],
   // 20x20 Guardian Mini-Boss (Moss Titan / Canyon Brute / Astral Sentinel)
   miniboss_0: [
     '.....kkkkkkkkkk.....',
@@ -753,7 +806,7 @@ export function drawSprite(
   }
 }
 
-const MINI_BOSS_PALETTES: Record<Exclude<BossVariant, 'citadel'>, Record<string, string>> = {
+const MINI_BOSS_PALETTES: Record<Exclude<BossVariant, 'citadel' | 'volcano'>, Record<string, string>> = {
   meadow: {
     z: '#4d8c78',
     Z: '#266b43',
@@ -793,6 +846,10 @@ export function drawBossSprite(
 ): void {
   if (variant === 'citadel') {
     drawSprite(ctx, `boss_${frame}`, x, y, flipX);
+    return;
+  }
+  if (variant === 'volcano') {
+    drawSprite(ctx, `wyrm_${frame}`, x, y, flipX);
     return;
   }
   const img = bakeSprite(`miniboss_${frame}`, flipX, MINI_BOSS_PALETTES[variant], `mb_${variant}`);

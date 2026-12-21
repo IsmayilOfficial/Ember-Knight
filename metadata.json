@@ -1,6 +1,6 @@
 {
   "name": "Ember Knight",
-  "description": "A retro pixel-art action platformer with tight controls, four hand-crafted worlds, and authentic 8-bit chiptune sound effects.",
+  "description": "A retro pixel-art action platformer with tight controls, five hand-crafted worlds, and authentic 8-bit chiptune sound effects.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

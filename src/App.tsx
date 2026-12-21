@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { User, onAuthStateChanged } from 'firebase/auth';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
@@ -11,6 +13,7 @@ import {
   Play,
   RotateCcw,
   Sword,
+  Trophy,
   Volume2,
   VolumeX,
   Wind,
@@ -19,6 +22,8 @@ import {
 import { BadgeIcon } from './components/BadgeIcon';
 import { BadgesModal } from './components/BadgesModal';
 import { DEFAULT_KEY_BINDINGS, GameCanvas } from './components/GameCanvas';
+import { LeaderboardModal } from './components/LeaderboardModal';
+import { auth, signInWithGoogle, signOutUser } from './firebase';
 import {
   ACHIEVEMENTS,
   ACHIEVEMENT_MAP,
@@ -30,6 +35,11 @@ import {
 } from './game/achievements';
 import { sound } from './game/audio';
 import { GameEngine } from './game/engine';
+import {
+  sanitizeKnightName,
+  submitEndlessScore,
+  submitTimeScore,
+} from './services/leaderboard';
 import { BOSS_RUSH_LEVELS, LEVELS } from './game/levels';
 import { ARMOR_PALETTES, ArmorPaletteId, isArmorUnlocked } from './game/sprites';
 import type {
@@ -45,6 +55,7 @@ import type {
 } from './game/types';
 
 const STORAGE_KEY = 'ember_knight_progress_v1';
+const TAG_STORAGE_KEY = 'ember_knight_tag_v1';
 
 const VALID_ARMOR_IDS = new Set<string>(ARMOR_PALETTES.map((a) => a.id));
 
@@ -54,11 +65,14 @@ const DEFAULT_PROGRESS: SavedProgress = {
   unlockedStage: 0,
   sfxMuted: false,
   musicMuted: false,
+  sfxVolume: 0.85,
+  musicVolume: 0.75,
   scanlines: true,
   speedrunTimer: true,
   selectedArmor: 'crimson',
   stageRecords: {},
   campaignCleared: false,
+  newGamePlus: false,
   bossRushBestTime: null,
   bestEndlessFloor: 0,
   bestEndlessScore: 0,
@@ -94,11 +108,14 @@ function loadProgress(): SavedProgress {
       unlockedStage: typeof parsed.unlockedStage === 'number' ? parsed.unlockedStage : 0,
       sfxMuted: Boolean(parsed.sfxMuted),
       musicMuted: Boolean(parsed.musicMuted),
+      sfxVolume: typeof parsed.sfxVolume === 'number' ? Math.max(0, Math.min(1, parsed.sfxVolume)) : 0.85,
+      musicVolume: typeof parsed.musicVolume === 'number' ? Math.max(0, Math.min(1, parsed.musicVolume)) : 0.75,
       scanlines: parsed.scanlines !== false,
       speedrunTimer: parsed.speedrunTimer !== false,
       selectedArmor,
       stageRecords,
       campaignCleared: Boolean(parsed.campaignCleared) || typeof parsed.bestTime === 'number',
+      newGamePlus: Boolean(parsed.newGamePlus),
       bossRushBestTime: typeof parsed.bossRushBestTime === 'number' ? parsed.bossRushBestTime : null,
       bestEndlessFloor: typeof parsed.bestEndlessFloor === 'number' ? parsed.bestEndlessFloor : 0,
       bestEndlessScore: typeof parsed.bestEndlessScore === 'number' ? parsed.bestEndlessScore : 0,
@@ -145,15 +162,19 @@ export default function App() {
   const touchInputRef = useRef<Partial<InputState>>({
     left: false,
     right: false,
+    down: false,
     jump: false,
     attack: false,
     dash: false,
   });
 
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
+  const [newGamePlus, setNewGamePlus] = useState(initialProgress.current.newGamePlus);
   const [selectedMode, setSelectedMode] = useState<GameMode>('campaign');
   const [sfxMuted, setSfxMuted] = useState(initialProgress.current.sfxMuted);
   const [musicMuted, setMusicMuted] = useState(initialProgress.current.musicMuted);
+  const [sfxVolume, setSfxVolume] = useState(initialProgress.current.sfxVolume);
+  const [musicVolume, setMusicVolume] = useState(initialProgress.current.musicVolume);
   const [scanlines, setScanlines] = useState(initialProgress.current.scanlines);
   const [speedrunTimer, setSpeedrunTimer] = useState(initialProgress.current.speedrunTimer);
   const [unlockedStage, setUnlockedStage] = useState(initialProgress.current.unlockedStage);
@@ -174,6 +195,20 @@ export default function App() {
   const [listeningAction, setListeningAction] = useState<KeyAction | null>(null);
   const [gamepadName, setGamepadName] = useState<string | null>(null);
 
+  const [fbUser, setFbUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const fbUserRef = useRef<User | null>(null);
+  fbUserRef.current = fbUser;
+  const [knightTag, setKnightTag] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(TAG_STORAGE_KEY) || 'Ember Knight';
+    } catch {
+      return 'Ember Knight';
+    }
+  });
+  const knightTagRef = useRef<string>(knightTag);
+  knightTagRef.current = knightTag;
+
   const [stageRecords, setStageRecords] = useState<Record<number, StageRecord>>(
     initialProgress.current.stageRecords,
   );
@@ -184,7 +219,7 @@ export default function App() {
     prevBest: number | null;
     newTime: number;
   } | null>(null);
-  const [activeModal, setActiveModal] = useState<'stages' | 'badges' | 'controls' | null>(null);
+  const [activeModal, setActiveModal] = useState<'stages' | 'ranks' | 'badges' | 'controls' | null>(null);
   const [achievements, setAchievements] = useState<AchievementState>(() => loadAchievementState());
   const achievementsRef = useRef<AchievementState>(achievements);
   achievementsRef.current = achievements;
@@ -194,11 +229,17 @@ export default function App() {
     const savedAch = loadAchievementState();
     return def && isArmorUnlocked(def, savedAch.unlocked) ? initialId : 'crimson';
   });
+  const selectedArmorRef = useRef<ArmorPaletteId>(selectedArmor);
+  selectedArmorRef.current = selectedArmor;
   const [toastQueue, setToastQueue] = useState<AchievementDef[]>([]);
   const [stageNewBadges, setStageNewBadges] = useState<AchievementDef[]>([]);
 
   const isEndlessUnlocked =
-    campaignCleared || bestTime !== null || Boolean(achievements.unlocked.crown_slayer);
+    campaignCleared ||
+    bestTime !== null ||
+    Boolean(achievements.unlocked.crown_slayer || achievements.unlocked.volcano_slayer);
+  const isNgPlusUnlocked = isEndlessUnlocked;
+  const effectiveNgPlus = isNgPlusUnlocked && newGamePlus;
 
   const [hud, setHud] = useState<HudSnapshot>({
     state: 'TITLE_MENU',
@@ -217,6 +258,7 @@ export default function App() {
     combo: 0,
     bestCombo: 0,
     difficulty: 'normal',
+    newGamePlus: false,
     bossHp: 0,
     bossMaxHp: 0,
     bossActive: false,
@@ -238,10 +280,45 @@ export default function App() {
     bossRushTotal: BOSS_RUSH_LEVELS.length,
   });
 
+  const prevHudStateRef = useRef<HudSnapshot['state']>('TITLE_MENU');
+  const hudScoreRef = useRef<number>(0);
+  hudScoreRef.current = hud.score;
+
   useEffect(() => {
     sound.setSfxMuted(sfxMuted);
     sound.setMusicMuted(musicMuted);
-  }, [sfxMuted, musicMuted]);
+    sound.setSfxVolume(sfxVolume);
+    sound.setMusicVolume(musicVolume);
+  }, [sfxMuted, musicMuted, sfxVolume, musicVolume]);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setFbUser(user);
+      setAuthReady(true);
+      if (user?.displayName) {
+        setKnightTag((prev) => {
+          if (prev && prev !== 'Ember Knight') return prev;
+          const next = sanitizeKnightName(user.displayName);
+          try {
+            window.localStorage.setItem(TAG_STORAGE_KEY, next);
+          } catch {
+            // ignore
+          }
+          return next;
+        });
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  const handleChangeKnightTag = useCallback((tag: string) => {
+    setKnightTag(tag);
+    try {
+      window.localStorage.setItem(TAG_STORAGE_KEY, tag);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const persistProgress = useCallback(
     (patch: Partial<SavedProgress>) => {
@@ -252,11 +329,14 @@ export default function App() {
           unlockedStage: patch.unlockedStage ?? unlockedStage,
           sfxMuted: patch.sfxMuted ?? sfxMuted,
           musicMuted: patch.musicMuted ?? musicMuted,
+          sfxVolume: patch.sfxVolume ?? sfxVolume,
+          musicVolume: patch.musicVolume ?? musicVolume,
           scanlines: patch.scanlines ?? scanlines,
           speedrunTimer: patch.speedrunTimer ?? speedrunTimer,
           selectedArmor: patch.selectedArmor ?? selectedArmor,
           stageRecords: patch.stageRecords ?? stageRecords,
           campaignCleared: patch.campaignCleared ?? campaignCleared,
+          newGamePlus: patch.newGamePlus ?? newGamePlus,
           bossRushBestTime:
             patch.bossRushBestTime !== undefined ? patch.bossRushBestTime : bossRushBestTime,
           bestEndlessFloor: patch.bestEndlessFloor ?? bestEndlessFloor,
@@ -274,11 +354,14 @@ export default function App() {
       unlockedStage,
       sfxMuted,
       musicMuted,
+      sfxVolume,
+      musicVolume,
       scanlines,
       speedrunTimer,
       selectedArmor,
       stageRecords,
       campaignCleared,
+      newGamePlus,
       bossRushBestTime,
       bestEndlessFloor,
       bestEndlessScore,
@@ -287,6 +370,8 @@ export default function App() {
   );
 
   const handleHudUpdate = useCallback((snapshot: HudSnapshot) => {
+    const prevState = prevHudStateRef.current;
+    prevHudStateRef.current = snapshot.state;
     setHud(snapshot);
     if (snapshot.mode === 'campaign' && (snapshot.state === 'ROUND_SUMMARY' || snapshot.state === 'VICTORY')) {
       setUnlockedStage((prev) => {
@@ -297,6 +382,26 @@ export default function App() {
     if (snapshot.mode === 'campaign' && snapshot.state === 'VICTORY') {
       setCampaignCleared(true);
       setBestTime((prev) => (prev === null || snapshot.totalTime < prev ? snapshot.totalTime : prev));
+      if (prevState !== 'VICTORY' && fbUserRef.current) {
+        void submitTimeScore('speedrun', fbUserRef.current, {
+          displayName: knightTagRef.current,
+          armorId: selectedArmorRef.current,
+          difficulty: snapshot.difficulty,
+          score: snapshot.score,
+          timeSec: snapshot.totalTime,
+        }).catch(() => {});
+      }
+    }
+    if (snapshot.mode === 'endless' && snapshot.state === 'GAME_OVER' && prevState !== 'GAME_OVER') {
+      if (fbUserRef.current) {
+        void submitEndlessScore(fbUserRef.current, {
+          displayName: knightTagRef.current,
+          armorId: selectedArmorRef.current,
+          difficulty: snapshot.difficulty,
+          score: snapshot.score,
+          floor: snapshot.endlessFloor,
+        }).catch(() => {});
+      }
     }
   }, []);
 
@@ -308,11 +413,14 @@ export default function App() {
       unlockedStage,
       sfxMuted,
       musicMuted,
+      sfxVolume,
+      musicVolume,
       scanlines,
       speedrunTimer,
       selectedArmor,
       stageRecords,
       campaignCleared,
+      newGamePlus,
       bossRushBestTime,
       bestEndlessFloor,
       bestEndlessScore,
@@ -324,11 +432,14 @@ export default function App() {
     unlockedStage,
     sfxMuted,
     musicMuted,
+    sfxVolume,
+    musicVolume,
     scanlines,
     speedrunTimer,
     selectedArmor,
     stageRecords,
     campaignCleared,
+    newGamePlus,
     bossRushBestTime,
     bestEndlessFloor,
     bestEndlessScore,
@@ -401,6 +512,9 @@ export default function App() {
       case 'dash_evaded':
         tryUnlock('dash_evade');
         break;
+      case 'pogo_bounce':
+        tryUnlock('pogo_master');
+        break;
       case 'crate_broken':
         if (event.cratesInRun >= 3) tryUnlock('crate_smasher');
         break;
@@ -423,12 +537,15 @@ export default function App() {
         }
         break;
       case 'boss_defeated':
-        if (event.isFinalBoss) {
+        if (event.bossVariant === 'citadel') {
           tryUnlock('crown_slayer');
-          if (event.damageTakenDuringBoss === 0) {
-            tryUnlock('flawless_boss');
-          }
+        }
+        if (event.bossVariant === 'volcano') {
+          tryUnlock('volcano_slayer');
           setCampaignCleared(true);
+        }
+        if (event.isFinalBoss && event.damageTakenDuringBoss === 0) {
+          tryUnlock('flawless_boss');
         }
         break;
       case 'boss_rush_cleared': {
@@ -436,6 +553,15 @@ export default function App() {
         const prevBest = bossRushBestRef.current;
         setLastBossRushPrevBest({ prevBest, newTime: event.totalTime });
         setBossRushBestTime((curr) => (curr === null || event.totalTime < curr ? event.totalTime : curr));
+        if (fbUserRef.current) {
+          void submitTimeScore('boss_rush', fbUserRef.current, {
+            displayName: knightTagRef.current,
+            armorId: selectedArmorRef.current,
+            difficulty: event.difficulty,
+            score: hudScoreRef.current,
+            timeSec: event.totalTime,
+          }).catch(() => {});
+        }
         break;
       }
       case 'endless_floor_reached':
@@ -480,6 +606,9 @@ export default function App() {
         if (event.damageTaken === 0) tryUnlock('no_hit_stage');
         if (event.stageIndex + 1 >= event.stageCount && event.difficulty === 'hard') {
           tryUnlock('hard_victory');
+        }
+        if (event.stageIndex + 1 >= event.stageCount && event.newGamePlus) {
+          tryUnlock('ng_plus_victory');
         }
         break;
       }
@@ -600,6 +729,7 @@ export default function App() {
     engineRef.current?.setInput({
       left: Boolean(touchInputRef.current.left),
       right: Boolean(touchInputRef.current.right),
+      down: Boolean(touchInputRef.current.down),
       jump: Boolean(touchInputRef.current.jump),
       attack: Boolean(touchInputRef.current.attack),
       dash: Boolean(touchInputRef.current.dash),
@@ -654,6 +784,12 @@ export default function App() {
             className="hover:text-[#f3f0e6] transition-colors whitespace-nowrap shrink-0"
           >
             Stages
+          </button>
+          <button
+            onClick={() => setActiveModal('ranks')}
+            className="hover:text-[#f3f0e6] transition-colors whitespace-nowrap shrink-0"
+          >
+            Ranks
           </button>
           <button
             onClick={() => setActiveModal('badges')}
@@ -740,6 +876,11 @@ export default function App() {
               </div>
 
               <div className="hidden sm:flex items-center gap-2 text-[#cbd2e1]">
+                {hud.newGamePlus && (
+                  <span className="px-1.5 py-0.5 bg-[#ff5e3a] text-[#fffdf7] text-[9px] leading-none">
+                    NG+
+                  </span>
+                )}
                 <span className="text-[#6e7994]">
                   {hud.mode === 'endless' ? 'FLR' : hud.mode === 'boss_rush' ? 'RUSH' : 'STG'}
                 </span>
@@ -780,9 +921,10 @@ export default function App() {
               onGamepadChange={setGamepadName}
               initialHighScore={initialProgress.current.highScore}
               difficulty={difficulty}
+              newGamePlus={effectiveNgPlus}
               armorId={selectedArmor}
               keyBindings={keyBindings}
-              suspendKeyboard={Boolean(listeningAction)}
+              suspendKeyboard={Boolean(listeningAction) || activeModal === 'ranks'}
               scanlines={scanlines}
               onTogglePauseShortcut={handlePauseShortcut}
               onRestartShortcut={handleRestartShortcut}
@@ -886,7 +1028,7 @@ export default function App() {
                   Ember Knight
                 </h1>
                 <p className="mt-2 text-xs sm:text-sm font-medium text-[#f4f0e8] drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)] max-w-md">
-                  Four pixel worlds, boss rush gauntlet, dash i-frames, and 8-bit chiptunes.
+                  Five pixel worlds, aerial pogo, dash-strike, and 8-bit chiptunes.
                 </p>
 
                 {/* Mode & Difficulty selectors */}
@@ -910,7 +1052,7 @@ export default function App() {
                             setSelectedMode(m.id);
                           }}
                           disabled={locked}
-                          title={locked ? 'Beat Stage 4 to unlock Endless Tower' : m.label}
+                          title={locked ? 'Clear the campaign to unlock Endless Tower' : m.label}
                           className={`pixel-button inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0 ${
                             selectedMode === m.id
                               ? 'bg-[#fee761] text-[#181425]'
@@ -954,6 +1096,30 @@ export default function App() {
                       }`}
                     >
                       Hard 2x
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (!isNgPlusUnlocked) return;
+                        sound.unlock();
+                        sound.playSelect();
+                        setNewGamePlus((v) => !v);
+                      }}
+                      disabled={!isNgPlusUnlocked}
+                      title={
+                        isNgPlusUnlocked
+                          ? 'New Game Plus: tougher foes, 1 fireball, 2x score'
+                          : 'Clear the campaign to unlock NG+'
+                      }
+                      className={`pixel-button inline-flex items-center gap-1 px-2.5 py-1.5 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0 ${
+                        effectiveNgPlus
+                          ? 'bg-[#ff9f40] text-[#181425]'
+                          : !isNgPlusUnlocked
+                            ? 'text-[#6e7994] opacity-65 cursor-not-allowed'
+                            : 'text-[#cbd2e1] hover:text-[#ffffff]'
+                      }`}
+                    >
+                      {!isNgPlusUnlocked && <Lock className="w-2.5 h-2.5" />}
+                      <span>NG+</span>
                     </button>
                   </div>
                 </div>
@@ -1157,10 +1323,18 @@ export default function App() {
             {hud.state === 'VICTORY' && (
               <div className="absolute inset-0 bg-[#141824]/70 flex flex-col items-center justify-center px-6 text-center">
                 <span className="font-pixel text-[11px] text-[#fee761]">
-                  {hud.mode === 'boss_rush' ? 'All 4 Guardians Defeated' : 'Citadel Conquered'}
+                  {hud.mode === 'boss_rush'
+                    ? `All ${hud.bossRushTotal} Guardians Defeated`
+                    : hud.newGamePlus
+                      ? 'Ashen Caldera Conquered'
+                      : 'Caldera Conquered'}
                 </span>
                 <h2 className="mt-2 font-pixel text-2xl sm:text-4xl text-[#fffdf7] drop-shadow-[4px_4px_0_#9e2835]">
-                  {hud.mode === 'boss_rush' ? 'Gauntlet Clear' : 'Victory'}
+                  {hud.mode === 'boss_rush'
+                    ? 'Gauntlet Clear'
+                    : hud.newGamePlus
+                      ? 'Ashen Victory'
+                      : 'Victory'}
                 </h2>
 
                 <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 w-full max-w-[520px] bg-[#1e2436]/95 border-2 border-[#fee761] p-4 tabular-nums">
@@ -1200,8 +1374,8 @@ export default function App() {
                     lastStagePrevBest.newTime < lastStagePrevBest.prevBest) && (
                     <div className="mt-2.5 text-xs text-[#7ee072] tabular-nums">
                       {lastStagePrevBest.prevBest === null
-                        ? `Stage 4 Time: ${formatSpeedTime(hud.stageTime)}`
-                        : `New Stage 4 Best! -${(lastStagePrevBest.prevBest - lastStagePrevBest.newTime).toFixed(2)}s`}
+                        ? `Stage ${hud.stageCount} Time: ${formatSpeedTime(hud.stageTime)}`
+                        : `New Stage ${hud.stageCount} Best! -${(lastStagePrevBest.prevBest - lastStagePrevBest.newTime).toFixed(2)}s`}
                     </div>
                   )}
 
@@ -1242,9 +1416,9 @@ export default function App() {
 
             {/* Modal: Stages Picker */}
             {activeModal === 'stages' && (
-              <div className="absolute inset-0 bg-[#141824]/92 flex flex-col items-center justify-center p-5 sm:p-8">
-                <div className="w-full max-w-[540px]">
-                  <div className="flex items-center justify-between mb-4">
+              <div className="absolute inset-0 bg-[#141824]/92 flex flex-col items-center p-4 sm:p-6 overflow-y-auto z-20">
+                <div className="w-full max-w-[680px] my-auto">
+                  <div className="flex items-center justify-between mb-3">
                     <h2 className="font-pixel text-base sm:text-lg text-[#fee761]">Select Stage</h2>
                     <button
                       onClick={() => setActiveModal(null)}
@@ -1254,7 +1428,7 @@ export default function App() {
                       <X className="w-4 h-4" />
                     </button>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {LEVELS.map((lvl, idx) => {
                       const rec = stageRecords[idx];
                       const relicFound = achievements.foundRelics.includes(idx);
@@ -1262,15 +1436,15 @@ export default function App() {
                         <button
                           key={lvl.id}
                           onClick={() => handleStartStage(idx)}
-                          className="text-left p-4 bg-[#1e2436] hover:bg-[#29324a] border-2 border-[#f3f0e6]/70 transition-colors focus-visible:outline-2 focus-visible:outline-[#fee761]"
+                          className="text-left p-3 bg-[#1e2436] hover:bg-[#29324a] border-2 border-[#f3f0e6]/70 transition-colors focus-visible:outline-2 focus-visible:outline-[#fee761]"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-pixel text-[11px] text-[#fee761]">Stage {idx + 1}</span>
+                            <span className="font-pixel text-[10px] text-[#fee761]">Stage {idx + 1}</span>
                             <span className="text-[11px] text-[#9fa9c2]">Par {lvl.parTime}s</span>
                           </div>
-                          <div className="mt-2 font-semibold text-base text-[#f3f0e6]">{lvl.name}</div>
-                          <div className="text-xs text-[#9fa9c2] mt-0.5">{lvl.subtitle}</div>
-                          <div className="mt-2 pt-2 border-t border-[#f3f0e6]/12 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+                          <div className="mt-1.5 font-semibold text-sm text-[#f3f0e6]">{lvl.name}</div>
+                          <div className="text-[11px] text-[#9fa9c2] mt-0.5 truncate">{lvl.subtitle}</div>
+                          <div className="mt-2 pt-1.5 border-t border-[#f3f0e6]/12 flex flex-wrap items-center gap-1.5 text-[10px] tabular-nums">
                             <span className={rec ? 'text-[#7ee072]' : 'text-[#6e7994]'}>
                               {rec ? `Best ${formatSpeedTime(rec.bestTime)}` : 'No PB yet'}
                             </span>
@@ -1291,22 +1465,22 @@ export default function App() {
                   </div>
 
                   {/* Special Modes row: Boss Rush & Endless Tower */}
-                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <button
                       onClick={() => {
                         setSelectedMode('boss_rush');
                         launchSelectedMode('boss_rush');
                       }}
-                      className="text-left p-3.5 bg-[#1a2030] hover:bg-[#262f47] border-2 border-[#fee761]/55 transition-colors"
+                      className="text-left p-3 bg-[#1a2030] hover:bg-[#262f47] border-2 border-[#fee761]/55 transition-colors"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-pixel text-[11px] text-[#fee761]">Boss Rush</span>
                         <span className="text-[11px] text-[#9fa9c2] tabular-nums">
-                          {bossRushBestTime !== null ? `Best ${formatSpeedTime(bossRushBestTime)}` : '4 Guardians'}
+                          {bossRushBestTime !== null ? `Best ${formatSpeedTime(bossRushBestTime)}` : '5 Guardians'}
                         </span>
                       </div>
                       <div className="text-xs text-[#cbd2e1] mt-1">
-                        Fight all four guardians back-to-back on a single timer.
+                        Fight all five guardians back-to-back on a single timer.
                       </div>
                     </button>
 
@@ -1317,7 +1491,7 @@ export default function App() {
                         launchSelectedMode('endless');
                       }}
                       disabled={!isEndlessUnlocked}
-                      className={`text-left p-3.5 border-2 transition-colors ${
+                      className={`text-left p-3 border-2 transition-colors ${
                         isEndlessUnlocked
                           ? 'bg-[#1a2030] hover:bg-[#262f47] border-[#7ce8ff]/55'
                           : 'bg-[#171c2b] border-[#f3f0e6]/15 opacity-65 cursor-not-allowed'
@@ -1333,13 +1507,13 @@ export default function App() {
                             ? bestEndlessFloor > 0
                               ? `Best Floor ${bestEndlessFloor}`
                               : 'Unlocked'
-                            : 'Beat Stage 4'}
+                            : 'Beat Campaign'}
                         </span>
                       </div>
                       <div className="text-xs text-[#cbd2e1] mt-1">
                         {isEndlessUnlocked
                           ? 'Procedural ascent with bosses every 5th floor.'
-                          : 'Clear Citadel Keep (Stage 4) to unlock endless climbing.'}
+                          : 'Clear Obsidian Caldera (Stage 5) to unlock endless climbing.'}
                       </div>
                     </button>
                   </div>
@@ -1362,13 +1536,70 @@ export default function App() {
               />
             )}
 
-            {/* Modal: Controls & Key Remapping */}
+            {/* Modal: Global Leaderboards */}
+            {activeModal === 'ranks' && (
+              <LeaderboardModal
+                user={fbUser}
+                authReady={authReady}
+                knightTag={knightTag}
+                onChangeKnightTag={handleChangeKnightTag}
+                onSignIn={async () => {
+                  await signInWithGoogle();
+                }}
+                onSignOut={async () => {
+                  await signOutUser();
+                }}
+                hasLocalPbs={
+                  bestTime !== null || bossRushBestTime !== null || bestEndlessFloor > 0
+                }
+                onSyncLocalPbs={async () => {
+                  if (!fbUser) return 'Sign in required.';
+                  let count = 0;
+                  if (bestTime !== null) {
+                    const res = await submitTimeScore('speedrun', fbUser, {
+                      displayName: knightTag,
+                      armorId: selectedArmor,
+                      difficulty,
+                      score: hud.highScore,
+                      timeSec: bestTime,
+                    });
+                    if (res === 'submitted') count += 1;
+                  }
+                  if (bossRushBestTime !== null) {
+                    const res = await submitTimeScore('boss_rush', fbUser, {
+                      displayName: knightTag,
+                      armorId: selectedArmor,
+                      difficulty,
+                      score: hud.highScore,
+                      timeSec: bossRushBestTime,
+                    });
+                    if (res === 'submitted') count += 1;
+                  }
+                  if (bestEndlessFloor > 0) {
+                    const res = await submitEndlessScore(fbUser, {
+                      displayName: knightTag,
+                      armorId: selectedArmor,
+                      difficulty,
+                      score: Math.max(bestEndlessScore, hud.highScore),
+                      floor: bestEndlessFloor,
+                    });
+                    if (res === 'submitted') count += 1;
+                  }
+                  return count > 0
+                    ? `Uploaded ${count} personal best${count > 1 ? 's' : ''}.`
+                    : 'Global records already up to date.';
+                }}
+                onClose={() => setActiveModal(null)}
+              />
+            )}
+
+            {/* Modal: Controls, Audio & Display */}
             {activeModal === 'controls' && (
-              <div className="absolute inset-0 bg-[#141824]/94 flex flex-col items-center justify-center p-4 sm:p-6">
-                <div className="w-full max-w-[500px]">
-                  <div className="flex items-center justify-between mb-3">
+              <div className="absolute inset-0 bg-[#141824]/95 flex flex-col items-center justify-center p-3 sm:p-5 overflow-y-auto z-20">
+                <div className="w-full max-w-[540px] my-auto">
+                  <div className="flex items-center justify-between mb-2.5">
                     <div className="flex items-center gap-3">
-                      <h2 className="font-pixel text-base sm:text-lg text-[#fee761]">Controls</h2>
+                      <h2 className="font-pixel text-sm sm:text-base text-[#fee761]">Controls & Audio</h2>
                       <span className="inline-flex items-center gap-1.5 text-[11px] text-[#cbd2e1]">
                         <Gamepad2
                           className={`w-3.5 h-3.5 ${gamepadName ? 'text-[#7ee072]' : 'text-[#6e7994]'}`}
@@ -1382,13 +1613,89 @@ export default function App() {
                         setActiveModal(null);
                       }}
                       aria-label="Close controls"
-                      className="p-2 text-[#cbd2e1] hover:text-[#ffffff] border border-[#f3f0e6]/25"
+                      className="p-1.5 text-[#cbd2e1] hover:text-[#ffffff] border border-[#f3f0e6]/25"
                     >
                       <X className="w-4 h-4" />
                     </button>
                   </div>
 
-                  <div className="divide-y divide-[#f3f0e6]/15 border-2 border-[#f3f0e6]/50 bg-[#1e2436] text-xs sm:text-sm">
+                  {/* Audio Sliders & CRT Filter */}
+                  <div className="mb-2.5 p-3 border-2 border-[#f3f0e6]/45 bg-[#1e2436] grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-[#f3f0e6] font-medium">Music Volume</span>
+                        <span className="text-[#7ee072] tabular-nums">
+                          {musicMuted ? 'Muted' : `${Math.round(musicVolume * 100)}%`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(musicVolume * 100)}
+                        onChange={(e) => {
+                          sound.unlock();
+                          const val = Number(e.target.value) / 100;
+                          setMusicVolume(val);
+                          if (val > 0 && musicMuted) setMusicMuted(false);
+                        }}
+                        aria-label="Music volume"
+                        className="w-full pixel-slider h-1.5"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-[#f3f0e6] font-medium">SFX Volume</span>
+                        <span className="text-[#fee761] tabular-nums">
+                          {sfxMuted ? 'Muted' : `${Math.round(sfxVolume * 100)}%`}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(sfxVolume * 100)}
+                        onChange={(e) => {
+                          sound.unlock();
+                          const val = Number(e.target.value) / 100;
+                          setSfxVolume(val);
+                          if (val > 0 && sfxMuted) setSfxMuted(false);
+                        }}
+                        aria-label="Sound effects volume"
+                        className="w-full pixel-slider h-1.5"
+                      />
+                    </div>
+                    <div className="sm:col-span-2 pt-2 border-t border-[#f3f0e6]/12 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[#9fa9c2]">CRT Scanline Filter & Speedrun Split</span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setScanlines((s) => !s)}
+                          className={`px-2.5 py-1 border text-[11px] font-medium whitespace-nowrap shrink-0 ${
+                            scanlines
+                              ? 'bg-[#fee761] text-[#181425] border-[#fee761]'
+                              : 'bg-[#141824] text-[#cbd2e1] border-[#f3f0e6]/25'
+                          }`}
+                        >
+                          CRT {scanlines ? 'On' : 'Off'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSpeedrunTimer((t) => !t)}
+                          className={`px-2.5 py-1 border text-[11px] font-medium whitespace-nowrap shrink-0 ${
+                            speedrunTimer
+                              ? 'bg-[#7ce8ff] text-[#181425] border-[#7ce8ff]'
+                              : 'bg-[#141824] text-[#cbd2e1] border-[#f3f0e6]/25'
+                          }`}
+                        >
+                          Timer {speedrunTimer ? 'On' : 'Off'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Key Remapping */}
+                  <div className="divide-y divide-[#f3f0e6]/15 border-2 border-[#f3f0e6]/50 bg-[#1e2436] text-xs">
                     {(
                       [
                         { action: 'left', label: 'Move Left', pad: 'D-Pad / Stick Left' },
@@ -1400,15 +1707,15 @@ export default function App() {
                     ).map((row) => {
                       const listening = listeningAction === row.action;
                       return (
-                        <div key={row.action} className="px-3.5 py-2 flex items-center justify-between gap-3">
-                          <div>
-                            <div className="text-[#f3f0e6]">{row.label}</div>
-                            <div className="text-[10px] text-[#8c97b3]">Pad: {row.pad}</div>
+                        <div key={row.action} className="px-3 py-1.5 flex items-center justify-between gap-3">
+                          <div className="flex items-baseline gap-2 min-w-0">
+                            <span className="text-[#f3f0e6] truncate">{row.label}</span>
+                            <span className="text-[10px] text-[#8c97b3] hidden sm:inline">({row.pad})</span>
                           </div>
                           <button
                             type="button"
                             onClick={() => setListeningAction(listening ? null : row.action)}
-                            className={`px-3 py-1.5 font-pixel text-[10px] border transition-colors whitespace-nowrap shrink-0 ${
+                            className={`px-2.5 py-1 font-pixel text-[9px] border transition-colors whitespace-nowrap shrink-0 ${
                               listening
                                 ? 'bg-[#fee761] text-[#181425] border-[#fffdf7]'
                                 : 'bg-[#141824] text-[#fee761] border-[#f3f0e6]/30 hover:border-[#fee761]'
@@ -1421,8 +1728,19 @@ export default function App() {
                     })}
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#9fa9c2]">
-                    <span>P / Esc Pause · R Restart · M Mute · Click a key to remap</span>
+                  <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                    <div className="px-3 py-2 bg-[#1a2030] border border-[#f3f0e6]/25 flex items-center justify-between gap-2">
+                      <span className="text-[#fff6bd] font-medium">Aerial Pogo</span>
+                      <span className="text-[#cbd2e1]">Down + Slash in air</span>
+                    </div>
+                    <div className="px-3 py-2 bg-[#1a2030] border border-[#f3f0e6]/25 flex items-center justify-between gap-2">
+                      <span className="text-[#64e3ff] font-medium">Dash-Strike (2 DMG)</span>
+                      <span className="text-[#cbd2e1]">Dash + Slash</span>
+                    </div>
+                  </div>
+
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9fa9c2]">
+                    <span>P / Esc Pause · R Restart · M Mute · Click key to remap</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -1472,6 +1790,14 @@ export default function App() {
               )}
 
               <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setActiveModal('ranks')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#fee761] bg-[#1e2436] hover:bg-[#2b344d] border border-[#fee761]/45 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Trophy className="w-3.5 h-3.5" />
+                  <span>Ranks</span>
+                </button>
+
                 <button
                   onClick={() => setActiveModal('badges')}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#fee761] bg-[#1e2436] hover:bg-[#2b344d] border border-[#fee761]/45 whitespace-nowrap shrink-0 transition-colors tabular-nums"
@@ -1533,19 +1859,26 @@ export default function App() {
         </section>
 
         {/* Mobile Touch Controls (shown cleanly on narrow screens) */}
-        <div className="w-full max-w-[960px] flex md:hidden items-center justify-between gap-4 pt-1 select-none touch-none">
-          <div className="flex items-center gap-3">
+        <div className="w-full max-w-[960px] flex md:hidden items-center justify-between gap-3 pt-1 select-none touch-none">
+          <div className="flex items-center gap-2">
             <button
               aria-label="Move Left"
               {...touchButtonProps('left')}
-              className="w-14 h-14 flex items-center justify-center bg-[#1e2436] active:bg-[#313b59] border-2 border-[#f3f0e6] shadow-[0_4px_0_#0b0e17] text-[#f3f0e6]"
+              className="w-13 h-14 flex items-center justify-center bg-[#1e2436] active:bg-[#313b59] border-2 border-[#f3f0e6] shadow-[0_4px_0_#0b0e17] text-[#f3f0e6]"
             >
               <ArrowLeft className="w-6 h-6" />
             </button>
             <button
+              aria-label="Hold Down for Pogo"
+              {...touchButtonProps('down')}
+              className="w-11 h-14 flex items-center justify-center bg-[#1e2436] active:bg-[#313b59] border-2 border-[#f3f0e6]/80 shadow-[0_4px_0_#0b0e17] text-[#cbd2e1]"
+            >
+              <ArrowDown className="w-5 h-5" />
+            </button>
+            <button
               aria-label="Move Right"
               {...touchButtonProps('right')}
-              className="w-14 h-14 flex items-center justify-center bg-[#1e2436] active:bg-[#313b59] border-2 border-[#f3f0e6] shadow-[0_4px_0_#0b0e17] text-[#f3f0e6]"
+              className="w-13 h-14 flex items-center justify-center bg-[#1e2436] active:bg-[#313b59] border-2 border-[#f3f0e6] shadow-[0_4px_0_#0b0e17] text-[#f3f0e6]"
             >
               <ArrowRight className="w-6 h-6" />
             </button>

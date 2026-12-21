@@ -14,7 +14,7 @@ export type Difficulty = 'normal' | 'hard';
 
 export type GameMode = 'campaign' | 'boss_rush' | 'endless';
 
-export type BossVariant = 'meadow' | 'canyon' | 'spire' | 'citadel';
+export type BossVariant = 'meadow' | 'canyon' | 'spire' | 'citadel' | 'volcano';
 
 export type KeyAction = 'left' | 'right' | 'jump' | 'attack' | 'dash';
 
@@ -29,6 +29,8 @@ export type TileKind =
   | '#' // Ground / top grass or themed surface
   | '=' // Solid fill / brick / stone
   | 'B' // Decorative bridge / one-way platform
+  | 'V' // Crumbling bridge platform
+  | 'L' // Flame turret trap
   | '^' // Spikes (up)
   | 'C' // Breakable crate
   | 'D' // Breakable cracked secret wall
@@ -48,7 +50,7 @@ export type TileKind =
   | 'r' // Beetle enemy
   | 'w' // Flame wisp
   | 'M' // Mini-boss guardian
-  | 'X'; // Boss (Crown Golem)
+  | 'X'; // Stage / Final Boss
 
 export interface MovingPlatform {
   x: number;
@@ -64,6 +66,27 @@ export interface MovingPlatform {
   dir: number;
   dx: number;
   dy: number;
+}
+
+export interface CrumblingBridge {
+  id: number;
+  tx: number;
+  ty: number;
+  x: number;
+  y: number;
+  state: 'intact' | 'shaking' | 'broken';
+  timer: number;
+}
+
+export interface FlameTurret {
+  id: number;
+  tx: number;
+  ty: number;
+  x: number;
+  y: number;
+  dir: number;
+  timer: number;
+  telegraphTimer: number;
 }
 
 export interface Enemy {
@@ -85,8 +108,9 @@ export interface Enemy {
   hurtTimer: number;
   grounded: boolean;
   alive: boolean;
-  bossPhase?: 'idle' | 'charge' | 'jump' | 'slam' | 'recover';
+  bossPhase?: 'idle' | 'telegraph' | 'charge' | 'jump' | 'slam' | 'recover';
   bossJumpCount?: number;
+  bossAttackNext?: 'signature' | 'jump' | 'charge';
   bossVariant?: BossVariant;
   bossName?: string;
   arenaMinX?: number;
@@ -115,6 +139,10 @@ export interface Projectile {
   h: number;
   life: number;
   fromPlayer: boolean;
+  kind?: 'fireball' | 'spore' | 'rock' | 'orb' | 'shockwave' | 'turret_bolt' | 'meteor';
+  gravity?: number;
+  groundHugging?: boolean;
+  color?: string;
 }
 
 export interface Crate {
@@ -251,6 +279,7 @@ export interface HudSnapshot {
   combo: number;
   bestCombo: number;
   difficulty: Difficulty;
+  newGamePlus: boolean;
   bossHp: number;
   bossMaxHp: number;
   bossActive: boolean;
@@ -279,7 +308,15 @@ export type GameMilestoneEvent =
   | { type: 'relic_found'; stageIndex: number }
   | { type: 'boss_damaged_fireball' }
   | { type: 'dash_evaded' }
-  | { type: 'boss_defeated'; damageTakenDuringBoss: number; difficulty: Difficulty; isFinalBoss: boolean }
+  | { type: 'pogo_bounce' }
+  | { type: 'dash_strike_hit' }
+  | {
+      type: 'boss_defeated';
+      damageTakenDuringBoss: number;
+      difficulty: Difficulty;
+      isFinalBoss: boolean;
+      bossVariant: BossVariant;
+    }
   | { type: 'boss_rush_cleared'; totalTime: number; difficulty: Difficulty }
   | { type: 'endless_floor_reached'; floor: number; score: number }
   | { type: 'score_reached'; score: number }
@@ -292,6 +329,7 @@ export type GameMilestoneEvent =
       damageTaken: number;
       clearRank: string;
       difficulty: Difficulty;
+      newGamePlus: boolean;
       allCoinsCollected: boolean;
       score: number;
       coins: number;
@@ -303,8 +341,11 @@ export interface SavedProgress {
   unlockedStage: number;
   sfxMuted: boolean;
   musicMuted: boolean;
+  sfxVolume: number;
+  musicVolume: number;
   scanlines: boolean;
   speedrunTimer: boolean;
+  newGamePlus: boolean;
   selectedArmor: string;
   stageRecords: Record<number, StageRecord>;
   campaignCleared: boolean;
