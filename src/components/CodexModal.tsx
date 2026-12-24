@@ -123,12 +123,12 @@ const BOSS_ENTRIES: Array<{
   {
     index: 5,
     variant: 'frost',
-    name: 'Frost Sovereign',
+    name: 'Apex Frost Sovereign',
     biome: 'Frostpeak Keep',
-    hp: '6 / 8 HP',
+    hp: '7 / 9 HP',
     accent: '#7ce8ff',
     badgeId: 'frost_slayer',
-    tip: 'Unleashes piercing ice shards over slick stone. Counter-dash momentum carefully and parry shards during Phase 2 bursts.',
+    tip: 'Unleashes piercing ice shards and glacial slams over slick stone. Counter-dash ice momentum and parry hail shards in Phase 2.',
   },
 ];
 

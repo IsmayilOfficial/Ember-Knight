@@ -32,6 +32,11 @@ const BOSS_META: Record<string, BossMeta> = {
     accent: '#ff5e3a',
     glow: 'rgba(255, 94, 58, 0.38)',
   },
+  'Apex Frost Sovereign': {
+    title: 'Archon of Perpetual Ice',
+    accent: '#64e3ff',
+    glow: 'rgba(100, 227, 255, 0.42)',
+  },
   'Frost Sovereign': {
     title: 'Archon of Perpetual Ice',
     accent: '#64e3ff',

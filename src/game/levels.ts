@@ -427,7 +427,7 @@ export const BOSS_RUSH_LEVELS: LevelDefinition[] = [
   },
   {
     id: 106,
-    name: 'Frost Sovereign',
+    name: 'Apex Frost Sovereign',
     subtitle: 'Boss Rush · Final Round',
     relicName: '',
     parTime: 40,

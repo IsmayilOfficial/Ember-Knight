@@ -1085,7 +1085,7 @@ impl GameEngine {
                             BossVariant::Spire
                         };
                         let boss_name = match variant {
-                            BossVariant::Frost => "Frost Sovereign",
+                            BossVariant::Frost => "Apex Frost Sovereign",
                             BossVariant::Volcano => "Ember Wyrm",
                             BossVariant::Citadel => "Crown Golem",
                             BossVariant::Meadow => "Moss Titan",
@@ -1093,7 +1093,8 @@ impl GameEngine {
                             BossVariant::Spire => "Astral Sentinel",
                         };
                         let base_hp = match variant {
-                            BossVariant::Frost | BossVariant::Volcano => 6,
+                            BossVariant::Frost => 7,
+                            BossVariant::Volcano => 6,
                             BossVariant::Citadel => 5,
                             BossVariant::Meadow => 3,
                             _ => 4,
@@ -1644,23 +1645,25 @@ impl GameEngine {
                     && self.level.theme.id == "frost"
                     && self.player.on_platform.is_none();
                 let braking_or_reversing = on_ice
-                    && ((move_dir == 0.0 && self.player.vx.abs() > 35.0)
-                        || (move_dir != 0.0 && move_dir != self.player.vx.signum() && self.player.vx.abs() > 25.0));
+                    && ((move_dir == 0.0 && self.player.vx.abs() > 30.0)
+                        || (move_dir != 0.0 && move_dir != self.player.vx.signum() && self.player.vx.abs() > 22.0));
 
                 if move_dir != 0.0 {
                     self.player.facing = move_dir;
                     let accel = if self.player.grounded {
-                        if on_ice { GROUND_ACCEL * 0.40 } else { GROUND_ACCEL }
+                        if on_ice { GROUND_ACCEL * 0.34 } else { GROUND_ACCEL }
                     } else {
                         AIR_ACCEL
                     };
                     self.player.vx += move_dir * accel * dt;
-                    if self.player.vx.abs() > MOVE_SPEED {
-                        self.player.vx = self.player.vx.signum() * (self.player.vx.abs() - 420.0 * dt).max(MOVE_SPEED);
+                    let max_run = if on_ice { MOVE_SPEED * 1.12 } else { MOVE_SPEED };
+                    let cap_decay = if on_ice { 95.0 } else { 420.0 };
+                    if self.player.vx.abs() > max_run {
+                        self.player.vx = self.player.vx.signum() * (self.player.vx.abs() - cap_decay * dt).max(max_run);
                     }
                 } else {
                     let decel = if self.player.grounded {
-                        if on_ice { GROUND_DECEL * 0.16 } else { GROUND_DECEL }
+                        if on_ice { GROUND_DECEL * 0.12 } else { GROUND_DECEL }
                     } else {
                         AIR_DECEL
                     };
@@ -1671,15 +1674,17 @@ impl GameEngine {
                     }
                 }
 
-                if braking_or_reversing && self.rng.next_f32() < 0.45 {
+                if (braking_or_reversing && self.rng.next_f32() < 0.52)
+                    || (on_ice && self.player.vx.abs() > 86.0 && self.rng.next_f32() < 0.28)
+                {
                     self.particles.push(Particle {
                         x: self.player.x + self.player.w / 2.0 + (self.rng.next_f32() - 0.5) * 4.0,
                         y: self.player.y + self.player.h - 1.0,
                         vx: -self.player.vx * 0.25 + (self.rng.next_f32() - 0.5) * 18.0,
                         vy: -14.0 - self.rng.next_f32() * 18.0,
-                        life: 0.16,
-                        max_life: 0.16,
-                        color: Color::hex(0xd6faff),
+                        life: 0.18,
+                        max_life: 0.18,
+                        color: if self.rng.next_f32() < 0.4 { Color::hex(0xffffff) } else { Color::hex(0xd6faff) },
                         size: 1,
                         gravity: 80.0,
                     });
@@ -1925,6 +1930,9 @@ impl GameEngine {
         if !was_grounded && self.player.grounded {
             let foot_x = self.player.x + self.player.w / 2.0;
             let foot_y = self.player.y + self.player.h;
+            if self.level.theme.id == "frost" && self.player.on_platform.is_none() {
+                self.spawn_burst(foot_x, foot_y - 1.0, Color::hex(0xd6faff), 6, 52.0, 120.0);
+            }
             if pre_move_vy >= 190.0 {
                 let heavy = pre_move_vy >= 245.0;
                 self.spawn_dust(foot_x, foot_y, if heavy { 6 } else { 5 });
@@ -3236,11 +3244,11 @@ impl GameEngine {
                             BossVariant::Frost => {
                                 let aim_y = p_y - bm.y;
                                 let shards: &[f32] = if enraged {
-                                    &[-42.0, -21.0, 0.0, 21.0, 42.0]
+                                    &[-44.0, -22.0, 0.0, 22.0, 44.0]
                                 } else {
-                                    &[-22.0, 0.0, 22.0]
+                                    &[-24.0, 0.0, 24.0]
                                 };
-                                let shard_vx = if enraged { 148.0 } else { 132.0 };
+                                let shard_vx = if enraged { 152.0 } else { 134.0 };
                                 for &spread_vy in shards {
                                     new_projs.push(Projectile {
                                         x: if bm.dir > 0.0 { bm.x + bm.w } else { bm.x - 8.0 },
@@ -3257,9 +3265,10 @@ impl GameEngine {
                                         color: Color::hex(0x64e3ff),
                                     });
                                 }
-                                bm.boss_phase = if enraged { BossPhase::Slam } else { BossPhase::Jump };
-                                bm.vy = if enraged { -235.0 } else { -200.0 };
-                                bm.vx = bm.dir * (if enraged { 74.0 } else { 66.0 }) * speed_scale;
+                                let do_slam = enraged || ((self.time * 2.0) as u32 + bm.hp as u32) % 2 == 0;
+                                bm.boss_phase = if do_slam { BossPhase::Slam } else { BossPhase::Jump };
+                                bm.vy = if enraged { -245.0 } else if do_slam { -220.0 } else { -202.0 };
+                                bm.vx = bm.dir * (if enraged { 78.0 } else { 66.0 }) * speed_scale;
                                 bm.grounded = false;
                                 bm.state_timer = 1.1;
                             }
@@ -3334,9 +3343,27 @@ impl GameEngine {
                 Color::hex(0xfee761)
             };
             if variant == BossVariant::Frost {
-                self.spawn_burst(bx + bw / 2.0, by + bh - 2.0, Color::hex(0xd6faff), 10, 95.0, 120.0);
+                self.spawn_burst(bx + bw / 2.0, by + bh - 2.0, Color::hex(0xd6faff), 12, 105.0, 120.0);
+                if enraged {
+                    for dir in [-1.0f32, 1.0f32] {
+                        self.projectiles.push(Projectile {
+                            x: bx + bw / 2.0 - 4.0,
+                            y: by + 4.0,
+                            vx: dir * 68.0 * speed_scale,
+                            vy: -175.0,
+                            w: 8.0,
+                            h: 5.0,
+                            life: 2.1,
+                            from_player: false,
+                            kind: ProjectileKind::IceShard,
+                            gravity: 340.0,
+                            ground_hugging: false,
+                            color: Color::hex(0xd6faff),
+                        });
+                    }
+                }
             }
-            let speed = if enraged { 144.0 } else { 122.0 };
+            let speed = if enraged { 148.0 } else { 122.0 };
             for dir in [-1.0f32, 1.0f32] {
                 self.projectiles.push(Projectile {
                     x: bx + bw / 2.0 - 4.0,
@@ -4182,6 +4209,17 @@ impl GameEngine {
                         self.fb.fill_rect_alpha(ex - 2, ey + eh - 2, ew, 1, aura_c, pulse_a);
                         self.fb.fill_rect_alpha(ex - 3, ey - 2, 1, eh, aura_c, pulse_a);
                         self.fb.fill_rect_alpha(ex + ew - 2, ey - 2, 1, eh, aura_c, pulse_a);
+                        if e.boss_variant == BossVariant::Frost {
+                            let cx = ex as f32 + e.w / 2.0;
+                            let cy = ey as f32 + e.h / 2.0;
+                            for k in 0..2 {
+                                let ang = self.time * 4.2 + k as f32 * core::f32::consts::PI;
+                                let ox = (cx + ang.cos() * 14.0).round() as i32;
+                                let oy = (cy + ang.sin() * 11.0).round() as i32;
+                                self.fb.fill_rect(ox - 1, oy - 1, 3, 3, Color::hex(0x64e3ff));
+                                self.fb.fill_rect(ox, oy, 1, 1, Color::hex(0xffffff));
+                            }
+                        }
                     }
                     if e.boss_phase == BossPhase::Telegraph {
                         let wx = (e.x + e.w / 2.0).round() as i32;
@@ -4711,6 +4749,11 @@ impl GameEngine {
         if t.id == "frost" {
             self.fb.fill_rect(px + ((tx * 5 + 2) % 10), py, 4, 1, Color::hex(0xffffff));
             self.fb.fill_rect(px + ((tx * 7 + 4) % 11), py + 2, 2, 1, Color::hex(0xe8f9ff));
+            if !self.is_solid(tx, ty + 1) {
+                let icicle_x = px + 3 + ((tx * 7) % 8);
+                self.fb.fill_rect(icicle_x, py + TILE_SIZE_I, 2, 3, Color::hex(0x64e3ff));
+                self.fb.fill_rect(icicle_x, py + TILE_SIZE_I + 3, 1, 2, Color::hex(0xd6faff));
+            }
         }
     }
 

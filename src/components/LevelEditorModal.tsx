@@ -512,7 +512,7 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
   }, [draft.grid]);
 
   const themeBossName =
-    (['Moss Titan', 'Canyon Brute', 'Astral Sentinel', 'Crown Golem', 'Ember Wyrm', 'Frost Sovereign'] as const)[
+    (['Moss Titan', 'Canyon Brute', 'Astral Sentinel', 'Crown Golem', 'Ember Wyrm', 'Apex Frost Sovereign'] as const)[
       draft.themeIndex % 6
     ] ?? 'Crown Golem';
 

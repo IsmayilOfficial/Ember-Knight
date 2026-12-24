@@ -429,7 +429,7 @@ pub fn boss_rush_level(round: usize) -> LevelDef {
             moving_platforms: vec![],
         },
         _ => LevelDef {
-            name: "Frost Sovereign".to_string(),
+            name: "Apex Frost Sovereign".to_string(),
             par_time: 40.0,
             theme: theme(5),
             grid: grid_from_strs(&[

@@ -131,7 +131,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'flawless_boss',
     title: 'Untouchable',
-    description: 'Defeat the Crown Golem, Ember Wyrm, or Frost Sovereign without taking damage.',
+    description: 'Defeat the Crown Golem, Ember Wyrm, or Apex Frost Sovereign without taking damage.',
     category: 'mastery',
     points: 500,
     accent: '#ff6e4a',
@@ -221,7 +221,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'frost_slayer',
     title: 'Shattered Crown',
-    description: 'Defeat the Frost Sovereign in Frostpeak Keep.',
+    description: 'Defeat the Apex Frost Sovereign in Frostpeak Keep.',
     category: 'combat',
     points: 450,
     accent: '#64e3ff',
