@@ -27,6 +27,7 @@ import { DEFAULT_KEY_BINDINGS, GameCanvas } from './components/GameCanvas';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { LevelEditorModal } from './components/LevelEditorModal';
 import { PracticeModal } from './components/PracticeModal';
+import { VictoryCelebration } from './components/VictoryCelebration';
 import {
   CustomLevelData,
   getUtcDateInt,
@@ -1536,8 +1537,24 @@ export default function App() {
 
             {/* VICTORY OVERLAY */}
             {hud.state === 'VICTORY' && (
-              <div className="absolute inset-0 bg-[#141824]/70 flex flex-col items-center justify-center px-6 text-center">
-                <span className="font-pixel text-[11px] text-[#fee761]">
+              <div className="absolute inset-0 bg-[#141824]/68 overflow-hidden flex flex-col items-center justify-center px-6 text-center">
+                <VictoryCelebration
+                  variant={
+                    hud.mode === 'boss_rush'
+                      ? 'boss_rush'
+                      : hud.mode === 'daily'
+                        ? 'daily'
+                        : hud.mode === 'custom'
+                          ? 'custom'
+                          : hud.mode === 'practice'
+                            ? 'practice'
+                            : hud.newGamePlus
+                              ? 'ng_plus'
+                              : 'campaign'
+                  }
+                />
+                <div className="relative z-10 flex flex-col items-center justify-center w-full">
+                <span className="font-pixel text-[11px] text-[#fee761] drop-shadow-[2px_2px_0_#181425]">
                   {hud.mode === 'boss_rush'
                     ? `All ${hud.bossRushTotal} Guardians Defeated`
                     : hud.mode === 'daily'
@@ -1648,6 +1665,7 @@ export default function App() {
                   >
                     Main Menu
                   </button>
+                </div>
                 </div>
               </div>
             )}
