@@ -327,6 +327,40 @@ export default function App() {
   const hudScoreRef = useRef<number>(0);
   hudScoreRef.current = hud.score;
 
+  const prevVitalsRef = useRef<{ hp: number; coins: number; state: HudSnapshot['state'] }>({
+    hp: hud.hp,
+    coins: hud.coins,
+    state: hud.state,
+  });
+  const [hpPulse, setHpPulse] = useState<{
+    dir: 'gain' | 'loss';
+    tick: number;
+    from: number;
+    to: number;
+  } | null>(null);
+  const [coinPulseTick, setCoinPulseTick] = useState(0);
+
+  useEffect(() => {
+    const prev = prevVitalsRef.current;
+    if (hud.state === 'TITLE_MENU') {
+      setHpPulse(null);
+      setCoinPulseTick(0);
+    } else if (prev.state === 'PLAYING' || hud.state === 'PLAYING') {
+      if (hud.hp !== prev.hp) {
+        setHpPulse((curr) => ({
+          dir: hud.hp > prev.hp ? 'gain' : 'loss',
+          tick: (curr?.tick ?? 0) + 1,
+          from: prev.hp,
+          to: hud.hp,
+        }));
+      }
+      if (hud.coins > prev.coins) {
+        setCoinPulseTick((t) => t + 1);
+      }
+    }
+    prevVitalsRef.current = { hp: hud.hp, coins: hud.coins, state: hud.state };
+  }, [hud.hp, hud.coins, hud.state]);
+
   useEffect(() => {
     sound.setSfxMuted(sfxMuted);
     sound.setMusicMuted(musicMuted);
@@ -1040,15 +1074,36 @@ export default function App() {
             <div className="flex items-center gap-3" aria-label={`Health ${hud.hp} of ${hud.maxHp}`}>
               <div className="flex items-center gap-2">
                 <span className="text-[#9fa9c2] text-[10px]">HP</span>
-                <div className="flex items-center gap-1">
-                  {Array.from({ length: hud.maxHp }).map((_, i) => (
-                    <span
-                      key={i}
-                      className={`inline-block w-3 h-3 sm:w-3.5 sm:h-3.5 border border-[#181425] ${
-                        i < hud.hp ? 'bg-[#e43b44] shadow-[inset_1px_1px_0_#ff99a1]' : 'bg-[#2c3348]'
-                      }`}
-                    />
-                  ))}
+                <div
+                  key={hpPulse?.dir === 'loss' ? `hp-loss-${hpPulse.tick}` : 'hp-row'}
+                  className={`flex items-center gap-1 ${hpPulse?.dir === 'loss' ? 'hud-hp-row-shake' : ''}`}
+                >
+                  {Array.from({ length: hud.maxHp }).map((_, i) => {
+                    const isFilled = i < hud.hp;
+                    const wasGained =
+                      hpPulse?.dir === 'gain' && i >= hpPulse.from && i < hpPulse.to;
+                    const wasLost =
+                      hpPulse?.dir === 'loss' && i >= hpPulse.to && i < hpPulse.from;
+                    const isLowPulse =
+                      hud.state === 'PLAYING' && hud.hp === 1 && isFilled && !wasGained;
+                    const animClass = wasGained
+                      ? 'hud-pop-heart-gain'
+                      : wasLost
+                        ? 'hud-pop-heart-loss'
+                        : isLowPulse
+                          ? 'hud-low-hp-pulse'
+                          : '';
+                    return (
+                      <span
+                        key={`${i}-${wasGained || wasLost ? hpPulse?.tick : 0}`}
+                        className={`inline-block w-3 h-3 sm:w-3.5 sm:h-3.5 border border-[#181425] transition-colors duration-150 ${
+                          isFilled
+                            ? 'bg-[#e43b44] shadow-[inset_1px_1px_0_#ff99a1]'
+                            : 'bg-[#2c3348]'
+                        } ${animClass}`}
+                      />
+                    );
+                  })}
                 </div>
               </div>
               {hud.hasShield && (
@@ -1101,8 +1156,16 @@ export default function App() {
             {/* Center Telemetry */}
             <div className="flex items-center gap-4 sm:gap-6">
               <div className="flex items-center gap-1.5">
-                <span className="inline-block w-2.5 h-2.5 bg-[#fee761] border border-[#b07d14]" />
-                <span className="text-[#fee761]">
+                <span
+                  key={`coin-icon-${coinPulseTick}`}
+                  className={`inline-block w-2.5 h-2.5 bg-[#fee761] border border-[#b07d14] ${
+                    coinPulseTick > 0 ? 'hud-pop-coin-icon' : ''
+                  }`}
+                />
+                <span
+                  key={`coin-val-${coinPulseTick}`}
+                  className={`inline-block text-[#fee761] ${coinPulseTick > 0 ? 'hud-pop-coin' : ''}`}
+                >
                   {hud.coins}
                   <span className="text-[#6e7994]">/{hud.totalCoinsInStage}</span>
                 </span>
@@ -1229,7 +1292,16 @@ export default function App() {
 
             {/* Combo indicator during hot streak */}
             {hud.state === 'PLAYING' && hud.combo > 1 && (
-              <div className="pointer-events-none absolute top-3 right-3 font-pixel text-[11px] sm:text-xs text-[#fee761] drop-shadow-[2px_2px_0_#181425]">
+              <div
+                key={`combo-${hud.combo}`}
+                className={`pointer-events-none absolute top-3 right-3 font-pixel text-[11px] sm:text-xs hud-pop-combo ${
+                  hud.combo >= 10
+                    ? 'text-[#fff6bd] drop-shadow-[2px_2px_0_#9e2835]'
+                    : hud.combo >= 6
+                      ? 'text-[#ff9f40] drop-shadow-[2px_2px_0_#181425]'
+                      : 'text-[#fee761] drop-shadow-[2px_2px_0_#181425]'
+                }`}
+              >
                 {hud.combo}x Combo
               </div>
             )}

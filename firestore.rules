@@ -156,7 +156,7 @@ service cloud.firestore {
     // Community Level Forge Gallery
     match /community_levels/{levelId} {
       allow get: if isValidId(levelId) && existing().code is string;
-      allow list: if existing().themeIndex is int;
+      allow list: if existing().themeIndex >= 0;
       allow create: if isValidId(levelId) && isVerifiedUser() && isValidCommunityLevel(incoming());
       allow update: if isValidId(levelId) && isVerifiedUser() &&
         (

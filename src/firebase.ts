@@ -1,10 +1,14 @@
 import { initializeApp } from 'firebase/app';
 import { GoogleAuthProvider, User, getAuth, signInWithPopup, signOut } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { doc, getDocFromServer, initializeFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  app,
+  { experimentalForceLongPolling: true },
+  firebaseConfig.firestoreDatabaseId,
+);
 export const auth = getAuth(app);
 
 const googleProvider = new GoogleAuthProvider();
@@ -71,11 +75,21 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
+async function testConnection(attempt = 0) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
+    const message = error instanceof Error ? error.message : String(error);
+    const isOffline =
+      message.includes('the client is offline') || message.includes('unavailable');
+    if (isOffline) {
+      if (attempt < 1) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        return testConnection(attempt + 1);
+      }
       console.error('Please check your Firebase configuration.');
     }
   }
