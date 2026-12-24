@@ -259,6 +259,7 @@ pub struct Player {
     pub wall_coyote_timer: f32,
     pub wall_coyote_dir: f32,
     pub wall_jump_lock: f32,
+    pub can_double_jump: bool,
 }
 
 #[derive(Clone, Debug)]

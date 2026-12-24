@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ArrowUp,
   Award,
+  Feather,
   Gamepad2,
   Hammer,
   Lock,
@@ -13,6 +14,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Sparkles,
   Sword,
   Swords,
   Trophy,
@@ -27,7 +29,9 @@ import { DEFAULT_KEY_BINDINGS, GameCanvas } from './components/GameCanvas';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { LevelEditorModal } from './components/LevelEditorModal';
 import { PracticeModal } from './components/PracticeModal';
+import { RelicIcon, RelicShrineModal } from './components/RelicShrineModal';
 import { VictoryCelebration } from './components/VictoryCelebration';
+import { RELIC_MAP, RelicDef, rollShrineChoices } from './game/relics';
 import {
   CustomLevelData,
   getUtcDateInt,
@@ -252,6 +256,11 @@ export default function App() {
     index: 0,
     fullPower: false,
   });
+  const [startDoubleJump, setStartDoubleJump] = useState(false);
+  const [shrineChoices, setShrineChoices] = useState<RelicDef[]>([]);
+  const [shrineResumeAfterPick, setShrineResumeAfterPick] = useState(false);
+  const [campaignShrinePicked, setCampaignShrinePicked] = useState(false);
+  const [campaignShrineChoices, setCampaignShrineChoices] = useState<RelicDef[]>([]);
   const [achievements, setAchievements] = useState<AchievementState>(() => loadAchievementState());
   const achievementsRef = useRef<AchievementState>(achievements);
   achievementsRef.current = achievements;
@@ -310,9 +319,11 @@ export default function App() {
     endlessFloor: 1,
     bossRushRound: 1,
     bossRushTotal: BOSS_RUSH_LEVELS.length,
+    activeRelics: [],
   });
 
   const prevHudStateRef = useRef<HudSnapshot['state']>('TITLE_MENU');
+  const activeRelicsRef = useRef<number[]>([]);
   const hudScoreRef = useRef<number>(0);
   hudScoreRef.current = hud.score;
 
@@ -406,6 +417,7 @@ export default function App() {
   const handleHudUpdate = useCallback((snapshot: HudSnapshot) => {
     const prevState = prevHudStateRef.current;
     prevHudStateRef.current = snapshot.state;
+    activeRelicsRef.current = snapshot.activeRelics ?? [];
     setHud(snapshot);
     if (snapshot.mode === 'campaign' && (snapshot.state === 'ROUND_SUMMARY' || snapshot.state === 'VICTORY')) {
       setUnlockedStage((prev) => {
@@ -646,9 +658,24 @@ export default function App() {
       case 'score_reached':
         if (event.score >= 5000) tryUnlock('high_scorer');
         break;
+      case 'shrine_offer': {
+        const rolled = rollShrineChoices(activeRelicsRef.current, 3);
+        if (rolled.length > 0) {
+          if (prevHudStateRef.current === 'PLAYING') {
+            engineRef.current?.togglePause();
+          }
+          setShrineChoices(rolled);
+          setShrineResumeAfterPick(true);
+        }
+        break;
+      }
       case 'stage_cleared': {
+        setCampaignShrinePicked(false);
         if (event.stageIndex + 1 >= event.stageCount) {
           setCampaignCleared(true);
+          setCampaignShrineChoices([]);
+        } else {
+          setCampaignShrineChoices(rollShrineChoices(activeRelicsRef.current, 3));
         }
         const prevRec = stageRecordsRef.current[event.stageIndex];
         const prevBest = prevRec ? prevRec.bestTime : null;
@@ -772,39 +799,94 @@ export default function App() {
     sound.setMusicMuted(nextMuted);
   }, [sfxMuted, musicMuted]);
 
+  const clearShrineState = useCallback(() => {
+    setShrineChoices([]);
+    setShrineResumeAfterPick(false);
+    setCampaignShrinePicked(false);
+    setCampaignShrineChoices([]);
+  }, []);
+
+  const handlePickRelic = useCallback(
+    (relic: RelicDef) => {
+      sound.unlock();
+      sound.playSelect();
+      engineRef.current?.grantRelic(relic.id);
+      if (!activeRelicsRef.current.includes(relic.id)) {
+        activeRelicsRef.current = [...activeRelicsRef.current, relic.id];
+      }
+      setShrineChoices([]);
+      if (shrineResumeAfterPick) {
+        setShrineResumeAfterPick(false);
+        if (prevHudStateRef.current === 'PAUSED') {
+          engineRef.current?.togglePause();
+        }
+      } else {
+        setCampaignShrinePicked(true);
+        setCampaignShrineChoices([]);
+      }
+    },
+    [shrineResumeAfterPick],
+  );
+
+  const handleSkipShrine = useCallback(() => {
+    sound.unlock();
+    sound.playSelect();
+    setShrineChoices([]);
+    if (shrineResumeAfterPick) {
+      setShrineResumeAfterPick(false);
+      if (prevHudStateRef.current === 'PAUSED') {
+        engineRef.current?.togglePause();
+      }
+    } else {
+      setCampaignShrinePicked(true);
+      setCampaignShrineChoices([]);
+    }
+  }, [shrineResumeAfterPick]);
+
   const handlePauseShortcut = useCallback(() => {
+    if (shrineChoices.length > 0) {
+      handleSkipShrine();
+      return;
+    }
     if (activeModal) {
       setListeningAction(null);
       setActiveModal(null);
       return;
     }
     engineRef.current?.togglePause();
-  }, [activeModal]);
+  }, [activeModal, shrineChoices.length, handleSkipShrine]);
 
   const handleRestartShortcut = useCallback(() => {
     setActiveModal(null);
+    clearShrineState();
     engineRef.current?.restartStage();
-  }, []);
+  }, [clearShrineState]);
 
   const launchSelectedMode = (modeOverride?: GameMode) => {
     const mode = modeOverride ?? selectedMode;
     setActiveModal(null);
+    clearShrineState();
     setStageNewBadges([]);
     setLastBossRushPrevBest(null);
     if (mode === 'boss_rush') {
       engineRef.current?.startBossRush();
+      if (startDoubleJump) engineRef.current?.grantRelic(0);
     } else if (mode === 'endless') {
       if (!isEndlessUnlocked) return;
       engineRef.current?.startEndlessTower();
+      if (startDoubleJump) engineRef.current?.grantRelic(0);
     } else if (mode === 'daily') {
       engineRef.current?.startDaily(getUtcDateInt());
+      if (startDoubleJump) engineRef.current?.grantRelic(0);
     } else if (mode === 'practice') {
       engineRef.current?.startPractice(lastPracticeBoss.index, lastPracticeBoss.fullPower);
+      if (startDoubleJump) engineRef.current?.grantRelic(0);
     } else if (mode === 'custom') {
       const target =
         customLevels.find((l) => l.id === activeCustomLevelId) ?? customLevels[0];
       if (target) {
         engineRef.current?.startCustomLevel(toWasmLevelPayload(target));
+        if (startDoubleJump) engineRef.current?.grantRelic(0);
       } else {
         setActiveModal('editor');
       }
@@ -817,8 +899,10 @@ export default function App() {
     setActiveCustomLevelId(level.id);
     setSelectedMode('custom');
     setActiveModal(null);
+    clearShrineState();
     setStageNewBadges([]);
     engineRef.current?.startCustomLevel(toWasmLevelPayload(level));
+    if (startDoubleJump) engineRef.current?.grantRelic(0);
   };
 
   const handleSaveCustomLevels = (next: CustomLevelData[]) => {
@@ -830,12 +914,15 @@ export default function App() {
     setLastPracticeBoss({ index: bossIndex, fullPower });
     setSelectedMode('practice');
     setActiveModal(null);
+    clearShrineState();
     setStageNewBadges([]);
     engineRef.current?.startPractice(bossIndex, fullPower);
+    if (startDoubleJump) engineRef.current?.grantRelic(0);
   };
 
   const handlePrimaryHeaderAction = () => {
     setActiveModal(null);
+    if (shrineChoices.length > 0) return;
     if (hud.state === 'PLAYING' || hud.state === 'PAUSED') {
       engineRef.current?.togglePause();
     } else {
@@ -845,6 +932,7 @@ export default function App() {
 
   const handleStartStage = (index: number) => {
     setActiveModal(null);
+    clearShrineState();
     setStageNewBadges([]);
     setSelectedMode('campaign');
     engineRef.current?.startNewGame(index);
@@ -990,6 +1078,24 @@ export default function App() {
                   <span>DSH</span>
                 </div>
               )}
+              {(hud.activeRelics?.length ?? 0) > 0 && (
+                <div className="flex items-center gap-1" title="Active Run Relics">
+                  {(hud.activeRelics ?? []).map((id) => {
+                    const def = RELIC_MAP[id];
+                    if (!def) return null;
+                    return (
+                      <span
+                        key={id}
+                        title={`${def.name}: ${def.description}`}
+                        className="inline-flex items-center justify-center w-5 h-5 bg-[#1a2030] border"
+                        style={{ borderColor: def.accent, color: def.accent }}
+                      >
+                        <RelicIcon symbol={def.symbol} className="w-3 h-3" />
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Center Telemetry */}
@@ -1067,7 +1173,12 @@ export default function App() {
               newGamePlus={effectiveNgPlus}
               armorId={selectedArmor}
               keyBindings={keyBindings}
-              suspendKeyboard={Boolean(listeningAction) || activeModal === 'ranks' || activeModal === 'editor'}
+              suspendKeyboard={
+                Boolean(listeningAction) ||
+                activeModal === 'ranks' ||
+                activeModal === 'editor' ||
+                shrineChoices.length > 0
+              }
               scanlines={scanlines}
               onTogglePauseShortcut={handlePauseShortcut}
               onRestartShortcut={handleRestartShortcut}
@@ -1271,6 +1382,22 @@ export default function App() {
                       {!isNgPlusUnlocked && <Lock className="w-2.5 h-2.5" />}
                       <span>NG+</span>
                     </button>
+                    <button
+                      onClick={() => {
+                        sound.unlock();
+                        sound.playSelect();
+                        setStartDoubleJump((v) => !v);
+                      }}
+                      title="Start Boss Rush, Endless, Daily, Practice, and Custom runs with Feather Boots (Double Jump). Campaign earns relics at Shrines."
+                      className={`pixel-button inline-flex items-center gap-1 px-2.5 py-1.5 text-[9px] sm:text-[10px] whitespace-nowrap shrink-0 ${
+                        startDoubleJump
+                          ? 'bg-[#64e3ff] text-[#181425]'
+                          : 'text-[#cbd2e1] hover:text-[#ffffff]'
+                      }`}
+                    >
+                      <Feather className="w-2.5 h-2.5" />
+                      <span>2x Jump</span>
+                    </button>
                   </div>
                 </div>
 
@@ -1459,15 +1586,33 @@ export default function App() {
                   </div>
                 )}
 
-                <button
-                  onClick={() => {
-                    setStageNewBadges([]);
-                    engineRef.current?.nextStage();
-                  }}
-                  className="pixel-button mt-5 px-7 py-3 text-xs bg-[#e0523d] hover:bg-[#f0644e] text-[#fffdf7] border-2 border-[#fffdf7] shadow-[0_4px_0_#7d2219] whitespace-nowrap shrink-0"
-                >
-                  Next Stage
-                </button>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                  {!campaignShrinePicked && campaignShrineChoices.length > 0 && (
+                    <button
+                      onClick={() => {
+                        sound.unlock();
+                        sound.playSelect();
+                        setShrineResumeAfterPick(false);
+                        setShrineChoices(campaignShrineChoices);
+                      }}
+                      className="pixel-button inline-flex items-center gap-1.5 px-5 py-3 text-xs bg-[#262f5c] hover:bg-[#34407a] text-[#fee761] border-2 border-[#fee761] shadow-[0_4px_0_#131830] whitespace-nowrap shrink-0"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Relic Shrine</span>
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      setStageNewBadges([]);
+                      setCampaignShrinePicked(false);
+                      setCampaignShrineChoices([]);
+                      engineRef.current?.nextStage();
+                    }}
+                    className="pixel-button px-7 py-3 text-xs bg-[#e0523d] hover:bg-[#f0644e] text-[#fffdf7] border-2 border-[#fffdf7] shadow-[0_4px_0_#7d2219] whitespace-nowrap shrink-0"
+                  >
+                    Next Stage
+                  </button>
+                </div>
               </div>
             )}
 
@@ -1670,6 +1815,20 @@ export default function App() {
               </div>
             )}
 
+            {/* Relic Shrine Overlay (Mid-Run & Between Stages) */}
+            {shrineChoices.length > 0 && (
+              <RelicShrineModal
+                choices={shrineChoices}
+                subtitle={
+                  shrineResumeAfterPick
+                    ? 'A Relic Shrine hums with emberlight. Choose one blessing for this run.'
+                    : 'Choose one relic blessing to carry into the next stage.'
+                }
+                onSelect={handlePickRelic}
+                onSkip={handleSkipShrine}
+              />
+            )}
+
             {/* Modal: Stages Picker */}
             {activeModal === 'stages' && (
               <div className="absolute inset-0 bg-[#141824]/92 flex flex-col items-center p-4 sm:p-6 overflow-y-auto z-20">
@@ -1868,6 +2027,11 @@ export default function App() {
               <LevelEditorModal
                 levels={customLevels}
                 initialLevelId={activeCustomLevelId}
+                user={fbUser}
+                knightTag={knightTag}
+                onSignIn={async () => {
+                  await signInWithGoogle();
+                }}
                 onSaveLevels={handleSaveCustomLevels}
                 onPlayLevel={handlePlayCustomLevel}
                 onCodeShared={() => unlockBadge('forge_share')}

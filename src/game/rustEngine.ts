@@ -41,6 +41,8 @@ interface EmberWasmExports extends WebAssembly.Exports {
   engine_toggle_pause: () => void;
   engine_return_to_title: () => void;
   engine_get_state: () => number;
+  engine_grant_relic: (relicId: number) => void;
+  engine_clear_relics: () => void;
 }
 
 const STATE_BY_ID: GameState[] = [
@@ -288,6 +290,15 @@ export class GameEngine {
 
   public returnToTitle(): void {
     this.withWasm((w) => w.engine_return_to_title(), true);
+  }
+
+  public grantRelic(relicId: number): void {
+    const id = Math.max(0, Math.min(5, Math.floor(relicId)));
+    this.withWasm((w) => w.engine_grant_relic(id), true);
+  }
+
+  public clearRelics(): void {
+    this.withWasm((w) => w.engine_clear_relics(), true);
   }
 
   public getState(): GameState {

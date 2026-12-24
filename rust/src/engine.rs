@@ -108,6 +108,8 @@ pub struct GameEngine {
     practice_boss_index: usize,
     practice_full_power: bool,
     daily_date_yyyymmdd: u32,
+    active_relics: u32,
+    vampiric_kills: u32,
 }
 
 impl GameEngine {
@@ -146,6 +148,7 @@ impl GameEngine {
             wall_coyote_timer: 0.0,
             wall_coyote_dir: 0.0,
             wall_jump_lock: 0.0,
+            can_double_jump: true,
         };
         let mut engine = Self {
             fb: Framebuffer::new(),
@@ -227,6 +230,8 @@ impl GameEngine {
             practice_boss_index: 0,
             practice_full_power: false,
             daily_date_yyyymmdd: 20261224,
+            active_relics: 0,
+            vampiric_kills: 0,
         };
         engine.init_backdrop_props();
         engine.load_stage(0, true);
@@ -366,6 +371,49 @@ impl GameEngine {
         self.armor_id = armor;
     }
 
+    #[inline]
+    fn has_relic(&self, id: u8) -> bool {
+        id < 32 && (self.active_relics & (1u32 << id)) != 0
+    }
+
+    pub fn grant_relic(&mut self, id: u8) {
+        if id >= 6 {
+            return;
+        }
+        self.active_relics |= 1u32 << id;
+        match id {
+            0 => {
+                self.player.can_double_jump = true;
+                self.spawn_floating_text(self.player.x + 5.0, self.player.y - 10.0, "DOUBLE JUMP!", Color::hex(0x64e3ff));
+            }
+            1 => {
+                self.spawn_floating_text(self.player.x + 5.0, self.player.y - 10.0, "VAMPIRIC FANG!", Color::hex(0xff6e6e));
+            }
+            2 => {
+                self.player.fireball_charges = (self.player.fireball_charges + 3).min(9);
+                self.spawn_floating_text(self.player.x + 5.0, self.player.y - 10.0, "+3 FIREBALLS!", Color::hex(0xff9f40));
+            }
+            3 => {
+                self.spawn_floating_text(self.player.x + 5.0, self.player.y - 10.0, "STORM CLOAK!", Color::hex(0x7ce8ff));
+            }
+            4 => {
+                self.spawn_floating_text(self.player.x + 5.0, self.player.y - 10.0, "GILDED CROWN!", Color::hex(0xfee761));
+            }
+            5 => {
+                self.spawn_floating_text(self.player.x + 5.0, self.player.y - 10.0, "TITAN EDGE!", Color::hex(0xffca3a));
+            }
+            _ => {}
+        }
+        self.push_sfx("powerup");
+        self.emit_hud();
+    }
+
+    pub fn clear_relics(&mut self) {
+        self.active_relics = 0;
+        self.vampiric_kills = 0;
+        self.emit_hud();
+    }
+
     pub fn start_new_game(&mut self, start_stage: usize) {
         self.push_sfx("unlock");
         self.push_sfx("select");
@@ -376,6 +424,8 @@ impl GameEngine {
         self.total_time = 0.0;
         self.best_combo = 0;
         self.crates_broken_in_run = 0;
+        self.active_relics = 0;
+        self.vampiric_kills = 0;
         self.load_stage(start_stage, false);
         self.state = GameState::Playing;
         self.push_music_start(self.level.theme.music_index);
@@ -392,6 +442,8 @@ impl GameEngine {
         self.total_time = 0.0;
         self.best_combo = 0;
         self.crates_broken_in_run = 0;
+        self.active_relics = 0;
+        self.vampiric_kills = 0;
         self.stage_index = 0;
         self.load_level_def(boss_rush_level(0), false, None);
         self.state = GameState::Playing;
@@ -409,6 +461,8 @@ impl GameEngine {
         self.total_time = 0.0;
         self.best_combo = 0;
         self.crates_broken_in_run = 0;
+        self.active_relics = 0;
+        self.vampiric_kills = 0;
         self.stage_index = 0;
         self.load_level_def(generate_endless_floor(1), false, None);
         self.push_event(r#"{"e":"ms","type":"endless_floor_reached","floor":1,"score":0}"#.to_string());
@@ -429,6 +483,8 @@ impl GameEngine {
         self.total_time = 0.0;
         self.best_combo = 0;
         self.crates_broken_in_run = 0;
+        self.active_relics = 0;
+        self.vampiric_kills = 0;
         self.stage_index = self.practice_boss_index;
         let carry = if full_power {
             let max_hp = if self.difficulty == Difficulty::Hard { 2 } else { 3 };
@@ -454,6 +510,8 @@ impl GameEngine {
         self.total_time = 0.0;
         self.best_combo = 0;
         self.crates_broken_in_run = 0;
+        self.active_relics = 0;
+        self.vampiric_kills = 0;
         self.stage_index = 0;
         self.load_level_def(generate_daily_level(date_yyyymmdd, date_yyyymmdd), false, None);
         self.state = GameState::Playing;
@@ -564,6 +622,8 @@ impl GameEngine {
         self.best_combo = 0;
         self.crates_broken_in_run = 0;
         self.stage_index = 0;
+        self.active_relics = 0;
+        self.vampiric_kills = 0;
         self.load_level_def(def, false, None);
         self.state = GameState::Playing;
         self.push_music_start(self.level.theme.music_index);
@@ -597,7 +657,10 @@ impl GameEngine {
             GameMode::Campaign => {}
         }
         if self.stage_index + 1 < CAMPAIGN_COUNT {
-            self.load_stage(self.stage_index + 1, false);
+            let carry_fb = (self.player.fireball_charges + if self.has_relic(2) { 1 } else { 0 }).min(9);
+            let carry = (self.player.hp, self.player.has_shield, carry_fb);
+            self.stage_index += 1;
+            self.load_level_def(campaign_level(self.stage_index), false, Some(carry));
             self.state = GameState::Playing;
             let track = self.level.theme.music_index;
             self.push_music_set(track);
@@ -1089,6 +1152,7 @@ impl GameEngine {
             wall_coyote_timer: 0.0,
             wall_coyote_dir: 0.0,
             wall_jump_lock: 0.0,
+            can_double_jump: true,
         };
 
         let cam_off = if is_title_preview { 80.0 } else { 120.0 };
@@ -1457,13 +1521,15 @@ impl GameEngine {
             if move_dir != 0.0 {
                 self.player.facing = move_dir;
             }
+            let has_storm = self.has_relic(3);
             self.player.dash_timer = DASH_DURATION;
-            self.player.dash_cooldown = DASH_COOLDOWN;
+            self.player.dash_cooldown = if has_storm { DASH_COOLDOWN * 0.7 } else { DASH_COOLDOWN };
             if !self.player.grounded {
                 self.player.can_air_dash = false;
             }
             self.player.dash_evade_awarded = false;
-            self.player.invuln_timer = self.player.invuln_timer.max(DASH_DURATION + 0.06);
+            let inv_dur = DASH_DURATION + if has_storm { 0.14 } else { 0.06 };
+            self.player.invuln_timer = self.player.invuln_timer.max(inv_dur);
             self.player.vx = self.player.facing * DASH_SPEED;
             self.player.vy = 0.0;
             self.player.on_platform = None;
@@ -1558,6 +1624,7 @@ impl GameEngine {
                 self.player.wall_jump_lock = 0.12;
                 self.player.jump_buffer_timer = 0.0;
                 self.player.can_air_dash = true;
+                self.player.can_double_jump = true;
                 self.push_sfx("jump");
                 let wx = if wall_dir > 0.0 {
                     self.player.x + self.player.w
@@ -1565,6 +1632,20 @@ impl GameEngine {
                     self.player.x
                 };
                 self.spawn_burst(wx, self.player.y + self.player.h * 0.65, Color::hex(0xf4f0e8), 6, 65.0, 60.0);
+            } else if self.input.jump_pressed
+                && !self.player.grounded
+                && self.player.can_double_jump
+                && self.has_relic(0)
+            {
+                // Feather Boots double-jump relic
+                self.player.vy = JUMP_VEL * 0.94;
+                self.player.can_double_jump = false;
+                self.player.jump_buffer_timer = 0.0;
+                self.push_sfx("jump");
+                let fx = self.player.x + self.player.w / 2.0;
+                let fy = self.player.y + self.player.h;
+                self.spawn_burst(fx, fy, Color::hex(0xfffdf7), 6, 62.0, 35.0);
+                self.spawn_burst(fx, fy, Color::hex(0x64e3ff), 4, 48.0, 20.0);
             }
 
             if !self.input.jump && self.player.vy < -75.0 {
@@ -1637,6 +1718,7 @@ impl GameEngine {
 
         if self.player.grounded {
             self.player.can_air_dash = true;
+            self.player.can_double_jump = true;
             self.player.wall_slide_dir = 0.0;
         } else if self.player.dash_timer <= 0.0 {
             let probe_top = ((self.player.y + 2.0) / TILE_SIZE).floor() as i32;
@@ -1893,7 +1975,7 @@ impl GameEngine {
         let (sx, sy, sw, sh) = self.get_slash_rect();
         let mut pogo_hit = false;
         let is_dash_strike = self.player.dash_strike_timer > 0.0;
-        let slash_damage = if is_dash_strike { 2 } else { 1 };
+        let slash_damage = (if is_dash_strike { 2 } else { 1 }) + if self.has_relic(5) { 1 } else { 0 };
 
         let mut broken_crates = Vec::new();
         for i in 0..self.crates.len() {
@@ -1960,6 +2042,7 @@ impl GameEngine {
                 self.player.grounded = false;
                 self.player.on_platform = None;
                 self.player.can_air_dash = true;
+                self.player.can_double_jump = true;
                 self.push_sfx("pogo");
                 self.spawn_burst(
                     self.player.x + self.player.w / 2.0,
@@ -1987,6 +2070,10 @@ impl GameEngine {
         self.crates_broken_in_run += 1;
         let count = self.crates_broken_in_run;
         self.push_event(format!(r#"{{"e":"ms","type":"crate_broken","cratesInRun":{count}}}"#));
+        if self.has_relic(2) && self.player.fireball_charges < 9 {
+            self.player.fireball_charges += 1;
+            self.spawn_floating_text(cx + 8.0, cy - 8.0, "+1 FIRE", Color::hex(0xff9f40));
+        }
         self.pickups.push(Pickup {
             kind: loot,
             x: cx + 3.0,
@@ -2252,6 +2339,22 @@ impl GameEngine {
             self.push_event(format!(
                 r#"{{"e":"ms","type":"enemy_defeated","combo":{combo},"viaFireball":{via_fb}}}"#
             ));
+            if self.has_relic(1) {
+                self.vampiric_kills += 1;
+                if self.vampiric_kills >= 4 {
+                    self.vampiric_kills = 0;
+                    if self.player.hp < self.player.max_hp {
+                        self.player.hp += 1;
+                        self.spawn_floating_text(
+                            self.player.x + 5.0,
+                            self.player.y - 8.0,
+                            "+1 HP",
+                            Color::hex(0x7ee072),
+                        );
+                        self.push_sfx("heart");
+                    }
+                }
+            }
         }
     }
 
@@ -2334,10 +2437,11 @@ impl GameEngine {
                 self.high_score = self.score;
             }
             if self.boss_rush_round + 1 < BOSS_RUSH_COUNT {
+                let carry_fb = (self.player.fireball_charges + if self.has_relic(2) { 1 } else { 0 }).min(9);
                 let carry = (
                     (self.player.hp + 1).min(self.player.max_hp),
                     self.player.has_shield,
-                    self.player.fireball_charges,
+                    carry_fb,
                 );
                 self.boss_rush_round += 1;
                 self.push_sfx("floor_up");
@@ -2349,6 +2453,7 @@ impl GameEngine {
                     &format!("ROUND {}", self.boss_rush_round + 1),
                     Color::hex(0xfee761),
                 );
+                self.push_event(r#"{"e":"ms","type":"shrine_offer"}"#.to_string());
                 self.emit_hud();
                 return;
             }
@@ -2385,7 +2490,8 @@ impl GameEngine {
             } else {
                 self.player.hp
             };
-            let carry = (carry_hp, self.player.has_shield, self.player.fireball_charges);
+            let carry_fb = (self.player.fireball_charges + if self.has_relic(2) { 1 } else { 0 }).min(9);
+            let carry = (carry_hp, self.player.has_shield, carry_fb);
             self.push_sfx("floor_up");
             self.load_level_def(generate_endless_floor(self.endless_floor), false, Some(carry));
             self.push_music_set(self.level.theme.music_index);
@@ -2400,6 +2506,9 @@ impl GameEngine {
                 self.endless_floor, self.score
             ));
             self.push_event(format!(r#"{{"e":"ms","type":"score_reached","score":{}}}"#, self.score));
+            if self.endless_floor % 2 == 0 {
+                self.push_event(r#"{"e":"ms","type":"shrine_offer"}"#.to_string());
+            }
             self.emit_hud();
             return;
         }
@@ -3221,7 +3330,10 @@ impl GameEngine {
     fn add_score(&mut self, points: u32, x: f32, y: f32, color: Color) {
         let mult = (if self.difficulty == Difficulty::Hard { 2 } else { 1 })
             * (if self.new_game_plus { 2 } else { 1 });
-        let total = points * mult;
+        let mut total = points * mult;
+        if self.has_relic(4) {
+            total = (total * 3 + 1) / 2;
+        }
         self.score += total;
         if self.score > self.high_score {
             self.high_score = self.score;
@@ -3303,8 +3415,22 @@ impl GameEngine {
         let dash_pct = (1.0 - self.player.dash_cooldown / DASH_COOLDOWN).clamp(0.0, 1.0);
         let is_dashing = self.player.dash_timer > 0.0;
 
+        let mut relics_json = String::with_capacity(24);
+        relics_json.push('[');
+        let mut first = true;
+        for id in 0u8..6 {
+            if self.has_relic(id) {
+                if !first {
+                    relics_json.push(',');
+                }
+                first = false;
+                relics_json.push((b'0' + id) as char);
+            }
+        }
+        relics_json.push(']');
+
         self.hud_json = format!(
-            r#"{{"state":"{}","mode":"{}","score":{},"highScore":{},"coins":{},"totalCoinsInStage":{},"hp":{},"maxHp":{},"stageIndex":{},"stageCount":{},"stageName":"{}","stageTime":{:.3},"totalTime":{:.3},"combo":{},"bestCombo":{},"difficulty":"{}","newGamePlus":{},"bossHp":{},"bossMaxHp":{},"bossActive":{},"bossName":"{}","checkpointReached":{},"enemiesDefeated":{},"totalEnemiesInStage":{},"stageBonus":{},"timeBonus":{},"clearRank":"{}","stageDamageTaken":{},"hasShield":{},"fireballCharges":{},"relicFoundInStage":{},"isDashing":{},"dashCooldownPct":{:.3},"endlessFloor":{},"bossRushRound":{},"bossRushTotal":{}}}"#,
+            r#"{{"state":"{}","mode":"{}","score":{},"highScore":{},"coins":{},"totalCoinsInStage":{},"hp":{},"maxHp":{},"stageIndex":{},"stageCount":{},"stageName":"{}","stageTime":{:.3},"totalTime":{:.3},"combo":{},"bestCombo":{},"difficulty":"{}","newGamePlus":{},"bossHp":{},"bossMaxHp":{},"bossActive":{},"bossName":"{}","checkpointReached":{},"enemiesDefeated":{},"totalEnemiesInStage":{},"stageBonus":{},"timeBonus":{},"clearRank":"{}","stageDamageTaken":{},"hasShield":{},"fireballCharges":{},"relicFoundInStage":{},"isDashing":{},"dashCooldownPct":{:.3},"endlessFloor":{},"bossRushRound":{},"bossRushTotal":{},"activeRelics":{}}}"#,
             self.state.as_str(),
             self.mode.as_str(),
             self.score,
@@ -3341,6 +3467,7 @@ impl GameEngine {
             self.endless_floor,
             self.boss_rush_round + 1,
             BOSS_RUSH_COUNT,
+            relics_json,
         );
     }
 
@@ -3407,6 +3534,9 @@ impl GameEngine {
         // 5. Parallax mountains
         self.draw_mountain_layer(self.cam_x * 0.15, 118.0, 34.0, th.mountain_far, 64);
         self.draw_mountain_layer(self.cam_x * 0.3, 134.0, 24.0, th.mountain_near, 46);
+
+        // 5a. Rich animated background props (waterfalls / lavafalls, ruin arches, swaying banners)
+        self.render_background_props();
 
         // 5b. Background weather layer
         self.render_weather_layer(0);
@@ -3832,6 +3962,146 @@ impl GameEngine {
         let gc = if boss_alive { Color::hex(0xff5e3a) } else { Color::hex(0xfee761) };
         let ga = if boss_alive { 38 } else { 62 };
         self.fb.draw_radial_glow(self.goal_x.round() as i32 + 8, self.goal_y.round() as i32 + 16, 26, gc, ga);
+    }
+
+    fn render_background_props(&mut self) {
+        let th_id = self.level.theme.id;
+        let is_lava = th_id == "volcano";
+        let (fall_body, fall_stream, fall_foam, stone_main, stone_hi, banner_main, banner_trim) = match th_id {
+            "meadow" => (
+                Color::hex(0x3a82c4),
+                Color::hex(0x64b5f6),
+                Color::hex(0xdcf4ff),
+                Color::hex(0x627380),
+                Color::hex(0x90a4ae),
+                Color::hex(0xd94336),
+                Color::hex(0xfee761),
+            ),
+            "canyon" => (
+                Color::hex(0x2f7d8a),
+                Color::hex(0x5bb2bd),
+                Color::hex(0xe2f9f5),
+                Color::hex(0x8c5132),
+                Color::hex(0xc48050),
+                Color::hex(0xe89038),
+                Color::hex(0xfff0b8),
+            ),
+            "spire" => (
+                Color::hex(0x3c5296),
+                Color::hex(0x7090d8),
+                Color::hex(0xd8e8ff),
+                Color::hex(0x3b446e),
+                Color::hex(0x6876a8),
+                Color::hex(0x5878d6),
+                Color::hex(0x9be2ff),
+            ),
+            "citadel" => (
+                Color::hex(0x4f2c5c),
+                Color::hex(0x8a4d94),
+                Color::hex(0xf0c2e8),
+                Color::hex(0x4a3548),
+                Color::hex(0x785975),
+                Color::hex(0xa82e46),
+                Color::hex(0xfee761),
+            ),
+            _ => (
+                Color::hex(0xb82e14),
+                Color::hex(0xff5e3a),
+                Color::hex(0xfee761),
+                Color::hex(0x3a1c20),
+                Color::hex(0x663638),
+                Color::hex(0xc43b25),
+                Color::hex(0xfee761),
+            ),
+        };
+
+        // Distant parallax waterfalls / lavafalls pouring down near cliffs
+        let wf_scroll = (self.cam_x * 0.34).round() as i32;
+        let wf_period = 210;
+        let anim_y = (self.time * if is_lava { 26.0 } else { 44.0 }) as i32;
+        for slot in -1..=2 {
+            let bx = slot * wf_period + 62 - (wf_scroll.rem_euclid(wf_period));
+            let fw = if slot % 2 == 0 { 16 } else { 12 };
+            let fy = 92 + if slot % 2 == 0 { 0 } else { 12 };
+            let fh = VIEW_HEIGHT as i32 - fy;
+            if bx + fw < -12 || bx > VIEW_WIDTH as i32 + 12 {
+                continue;
+            }
+            // Cliff lip stones
+            self.fb.fill_rect(bx - 3, fy - 3, fw + 6, 5, stone_main);
+            self.fb.fill_rect(bx - 2, fy - 3, fw + 4, 2, stone_hi);
+            // Cascading column
+            self.fb.fill_rect_alpha(bx, fy, fw, fh, fall_body, 195);
+            // Animated vertical foam/magma ribbons
+            for rx in (1..fw - 1).step_by(3) {
+                let off = (anim_y + rx * 11) % 18;
+                let mut sy = fy + off - 12;
+                while sy < VIEW_HEIGHT as i32 {
+                    self.fb.fill_rect_alpha(bx + rx, sy, 2, 7, fall_stream, 185);
+                    if (rx + sy) % 5 == 0 {
+                        self.fb.fill_rect_alpha(bx + rx, sy + 2, 1, 3, fall_foam, 200);
+                    }
+                    sy += 18;
+                }
+            }
+            // Mist / ember steam billowing near the base
+            let puff_shift = ((self.time * 5.0 + slot as f32).sin() * 2.0).round() as i32;
+            self.fb.fill_rect_alpha(bx - 4 + puff_shift, VIEW_HEIGHT as i32 - 36, fw + 8, 6, fall_foam, 95);
+            self.fb.fill_rect_alpha(bx - 2 - puff_shift, VIEW_HEIGHT as i32 - 39, fw + 4, 4, fall_foam, 72);
+            if is_lava {
+                self.fb.draw_radial_glow(bx + fw / 2, fy + 26, 28, Color::hex(0xff6e3a), 64);
+            }
+        }
+
+        // Mid-ground parallax ruin arches and weathered pillars
+        let arch_scroll = (self.cam_x * 0.44).round() as i32;
+        let arch_period = 180;
+        for slot in -1..=2 {
+            let ax = slot * arch_period + 128 - (arch_scroll.rem_euclid(arch_period));
+            if ax + 48 < 0 || ax > VIEW_WIDTH as i32 + 12 {
+                continue;
+            }
+            let base_y = 148;
+            // Left and right weathered pillars
+            self.fb.fill_rect_alpha(ax, base_y - 36, 7, 36, stone_main, 165);
+            self.fb.fill_rect_alpha(ax + 1, base_y - 35, 2, 34, stone_hi, 140);
+            self.fb.fill_rect_alpha(ax + 27, base_y - 36, 7, 36, stone_main, 165);
+            self.fb.fill_rect_alpha(ax + 28, base_y - 35, 2, 34, stone_hi, 140);
+            // Crossbeam / broken lintel
+            self.fb.fill_rect_alpha(ax - 2, base_y - 40, 38, 6, stone_main, 175);
+            self.fb.fill_rect_alpha(ax - 1, base_y - 40, 36, 2, stone_hi, 155);
+            // Tiny arch moss / glow accent
+            self.fb.fill_rect_alpha(ax + 3, base_y - 41, 6, 2, if is_lava { Color::hex(0xff6e4a) } else { Color::hex(0x4f9a61) }, 165);
+        }
+
+        // Swaying royal/expedition banners on mid-ground poles
+        let b_scroll = (self.cam_x * 0.52).round() as i32;
+        let b_period = 136;
+        for slot in -1..=3 {
+            let px = slot * b_period + 38 - (b_scroll.rem_euclid(b_period));
+            if px < -16 || px > VIEW_WIDTH as i32 + 16 {
+                continue;
+            }
+            let pole_top = if slot % 2 == 0 { 104 } else { 112 };
+            let pole_h = VIEW_HEIGHT as i32 - pole_top;
+            // Timber/iron mast
+            self.fb.fill_rect_alpha(px, pole_top, 2, pole_h, Color::hex(0x181425), 185);
+            self.fb.fill_rect_alpha(px, pole_top - 2, 2, 2, banner_trim, 220);
+            // Crossbar
+            self.fb.fill_rect_alpha(px - 1, pole_top + 1, 10, 2, stone_hi, 200);
+            // Multi-row rippling cloth banner
+            let phase = slot as f32 * 1.3;
+            for row in 0..14 {
+                let sway = ((self.time * 3.8 + phase + row as f32 * 0.34).sin() * (row as f32 * 0.28)).round() as i32;
+                let w = if row > 10 { (14 - row) * 2 } else { 7 };
+                let bx = px + 2 + sway;
+                let by = pole_top + 3 + row;
+                self.fb.fill_rect_alpha(bx, by, w, 1, banner_main, 215);
+                if row == 2 || row == 7 {
+                    self.fb.fill_rect_alpha(bx, by, w.min(5), 1, banner_trim, 220);
+                }
+            }
+        }
     }
 
     fn render_water_reflections(&mut self, cx: i32, cy: i32) {

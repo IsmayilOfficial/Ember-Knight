@@ -302,6 +302,7 @@ export interface HudSnapshot {
   endlessFloor: number;
   bossRushRound: number;
   bossRushTotal: number;
+  activeRelics?: number[];
 }
 
 export type GameMilestoneEvent =
@@ -334,6 +335,7 @@ export type GameMilestoneEvent =
       difficulty: Difficulty;
     }
   | { type: 'score_reached'; score: number }
+  | { type: 'shrine_offer' }
   | {
       type: 'stage_cleared';
       stageIndex: number;

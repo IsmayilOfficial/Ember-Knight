@@ -1,18 +1,32 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Check,
+  CloudUpload,
   Copy,
   Download,
+  Globe,
   Hammer,
+  Heart,
   MoveHorizontal,
   Play,
   Plus,
   Redo2,
+  RefreshCw,
   Save,
   Trash2,
   Undo2,
   X,
 } from 'lucide-react';
+import {
+  CommunityDifficulty,
+  CommunityLevelRow,
+  deleteCommunityLevel,
+  fetchCommunityLevels,
+  incrementCommunityPlays,
+  likeCommunityLevel,
+  publishCommunityLevel,
+} from '../services/communityLevels';
 import {
   CustomLevelData,
   CustomMovingPlatform,
@@ -31,6 +45,9 @@ import {
 interface LevelEditorModalProps {
   levels: CustomLevelData[];
   initialLevelId?: string | null;
+  user?: User | null;
+  knightTag?: string;
+  onSignIn?: () => Promise<void>;
   onSaveLevels: (levels: CustomLevelData[]) => void;
   onPlayLevel: (level: CustomLevelData) => void;
   onCodeShared?: () => void;
@@ -66,6 +83,9 @@ const THEME_HILL: Record<number, string> = {
 export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
   levels,
   initialLevelId,
+  user = null,
+  knightTag = 'Ember Knight',
+  onSignIn,
   onSaveLevels,
   onPlayLevel,
   onCodeShared,
@@ -87,6 +107,13 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
   const [importText, setImportText] = useState('');
   const [showImport, setShowImport] = useState(false);
   const [showPlatforms, setShowPlatforms] = useState(false);
+  const [showGallery, setShowGallery] = useState(false);
+  const [galleryRows, setGalleryRows] = useState<CommunityLevelRow[]>([]);
+  const [galleryLoading, setGalleryLoading] = useState(false);
+  const [gallerySort, setGallerySort] = useState<'popular' | 'newest'>('popular');
+  const [publishDiff, setPublishDiff] = useState<CommunityDifficulty>('normal');
+  const [publishing, setPublishing] = useState(false);
+  const [likedIds, setLikedIds] = useState<Set<string>>(() => new Set());
   const [copied, setCopied] = useState(false);
   const paintingRef = useRef<'paint' | 'erase' | null>(null);
   const strokeSavedRef = useRef(false);
@@ -309,6 +336,123 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
     flash(`Imported "${decoded.name}"!`);
   };
 
+  const loadGallery = useCallback(async () => {
+    setGalleryLoading(true);
+    try {
+      const list = await fetchCommunityLevels();
+      setGalleryRows(list);
+    } catch {
+      flash('Could not load community levels.', 'err');
+    } finally {
+      setGalleryLoading(false);
+    }
+  }, []);
+
+  const handleToggleGallery = () => {
+    setShowGallery((prev) => {
+      const next = !prev;
+      if (next) void loadGallery();
+      return next;
+    });
+  };
+
+  const handlePublish = async () => {
+    const err = validateCustomLevel(draft);
+    if (err) {
+      flash(err, 'err');
+      return;
+    }
+    if (!user) {
+      if (onSignIn) {
+        try {
+          await onSignIn();
+        } catch {
+          flash('Sign in with Google to publish stages.', 'err');
+        }
+      } else {
+        flash('Sign in with Google to publish stages.', 'err');
+      }
+      return;
+    }
+    setPublishing(true);
+    try {
+      await publishCommunityLevel(user, knightTag, draft, publishDiff);
+      onCodeShared?.();
+      flash(`Published "${draft.name}" to gallery!`);
+      setShowGallery(true);
+      await loadGallery();
+    } catch {
+      flash('Failed to publish stage.', 'err');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleLikeLevel = async (row: CommunityLevelRow) => {
+    if (!user) {
+      flash('Sign in with Google to like stages.', 'err');
+      return;
+    }
+    if (likedIds.has(row.id)) return;
+    setLikedIds((prev) => new Set(prev).add(row.id));
+    setGalleryRows((prev) =>
+      prev.map((r) => (r.id === row.id ? { ...r, likes: r.likes + 1 } : r)),
+    );
+    try {
+      await likeCommunityLevel(user, row.id);
+    } catch {
+      flash('Could not save like.', 'err');
+    }
+  };
+
+  const handlePlayCommunity = (row: CommunityLevelRow) => {
+    const decoded = decodeLevelCode(row.code);
+    if (!decoded) {
+      flash('Could not decode level data.', 'err');
+      return;
+    }
+    if (user) {
+      void incrementCommunityPlays(user, row.id);
+    }
+    onPlayLevel({ ...decoded, name: row.name });
+  };
+
+  const handleCloneCommunity = (row: CommunityLevelRow) => {
+    const decoded = decodeLevelCode(row.code);
+    if (!decoded) {
+      flash('Could not decode level data.', 'err');
+      return;
+    }
+    pushHistory(draft);
+    const cloned = { ...decoded, id: `lvl_${Date.now()}_cln`, name: row.name };
+    const next = [cloned, ...levels];
+    onSaveLevels(next);
+    setDraft(cloneLevel(cloned));
+    setShowGallery(false);
+    flash(`Cloned "${row.name}" into Forge!`);
+  };
+
+  const handleDeleteCommunity = async (row: CommunityLevelRow) => {
+    if (!user || user.uid !== row.uid) return;
+    try {
+      await deleteCommunityLevel(user, row.id);
+      setGalleryRows((prev) => prev.filter((r) => r.id !== row.id));
+      flash(`Removed "${row.name}" from gallery.`);
+    } catch {
+      flash('Could not remove stage.', 'err');
+    }
+  };
+
+  const sortedGallery = useMemo(() => {
+    const copy = [...galleryRows];
+    if (gallerySort === 'popular') {
+      copy.sort((a, b) => b.likes - a.likes || b.plays - a.plays || b.createdAtMs - a.createdAtMs);
+    } else {
+      copy.sort((a, b) => b.createdAtMs - a.createdAtMs);
+    }
+    return copy;
+  }, [galleryRows, gallerySort]);
+
   const movingPlatforms = draft.movingPlatforms ?? [];
 
   const handleAddPlatform = () => {
@@ -439,6 +583,29 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
           </button>
           <button
             type="button"
+            onClick={handleToggleGallery}
+            className={`inline-flex items-center gap-1 px-2 py-1 border text-[10px] cursor-pointer ${
+              showGallery
+                ? 'bg-[#1f4259] border-[#64e3ff] text-[#64e3ff]'
+                : 'bg-[#2c344d] hover:bg-[#3a4466] border-[#181425] text-[#7ee072]'
+            }`}
+            title="Browse Community Level Gallery"
+          >
+            <Globe className="w-3 h-3" />
+            <span className="hidden sm:inline">Gallery</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handlePublish()}
+            disabled={publishing}
+            className="inline-flex items-center gap-1 px-2 py-1 bg-[#2c344d] hover:bg-[#3a4466] disabled:opacity-50 border border-[#181425] text-[10px] text-[#ff9f40] cursor-pointer"
+            title="Publish current stage to Community Gallery"
+          >
+            <CloudUpload className="w-3 h-3" />
+            <span className="hidden md:inline">{publishing ? 'Publishing...' : 'Publish'}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => void handleCopyCode()}
             className="inline-flex items-center gap-1 px-2 py-1 bg-[#2c344d] hover:bg-[#3a4466] border border-[#181425] text-[10px] text-[#fee761] cursor-pointer"
             title="Copy shareable EK2 level code"
@@ -483,6 +650,129 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
           >
             Load
           </button>
+        </div>
+      )}
+
+      {/* Community Gallery Drawer */}
+      {showGallery && (
+        <div className="mt-1.5 p-2 bg-[#181425] border border-[#7ee072]/60 shrink-0 max-h-48 overflow-y-auto text-[10px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+            <div className="flex items-center gap-2">
+              <span className="font-pixel text-[8px] text-[#7ee072]">Community Forge Gallery</span>
+              <select
+                value={gallerySort}
+                onChange={(e) => setGallerySort(e.target.value as 'popular' | 'newest')}
+                className="bg-[#121521] border border-[#3a4466] text-[#cbd2e1] px-1 py-0.5 text-[10px]"
+              >
+                <option value="popular">Popular</option>
+                <option value="newest">Newest</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <select
+                value={publishDiff}
+                onChange={(e) => setPublishDiff(e.target.value as CommunityDifficulty)}
+                className="bg-[#121521] border border-[#3a4466] text-[#ff9f40] px-1 py-0.5 text-[10px]"
+                aria-label="Publish difficulty tag"
+              >
+                <option value="easy">Tag: Easy</option>
+                <option value="normal">Tag: Normal</option>
+                <option value="hard">Tag: Hard</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => void loadGallery()}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-[#20263a] hover:bg-[#2e3854] border border-[#3a4466] text-[#cbd2e1] cursor-pointer"
+              >
+                <RefreshCw className={`w-2.5 h-2.5 ${galleryLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+          {galleryLoading ? (
+            <div className="py-3 text-center text-[#8c97b3]">Loading community stages...</div>
+          ) : sortedGallery.length === 0 ? (
+            <div className="py-3 text-center text-[#8c97b3]">
+              No published stages yet. Sign in and publish yours!
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {sortedGallery.map((row) => {
+                const th = EDITOR_THEMES[row.themeIndex % EDITOR_THEMES.length];
+                const isMine = Boolean(user && user.uid === row.uid);
+                return (
+                  <div
+                    key={row.id}
+                    className="flex items-center justify-between gap-2 bg-[#121521] border border-[#3a4466] px-2 py-1.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="w-2 h-2 shrink-0 border border-black/40"
+                          style={{ backgroundColor: th.ground }}
+                        />
+                        <span className="font-semibold text-[#f3f0e6] truncate">{row.name}</span>
+                        <span
+                          className={`text-[9px] uppercase ${
+                            row.difficulty === 'hard'
+                              ? 'text-[#ff6e4a]'
+                              : row.difficulty === 'easy'
+                                ? 'text-[#7ee072]'
+                                : 'text-[#fee761]'
+                          }`}
+                        >
+                          {row.difficulty}
+                        </span>
+                      </div>
+                      <div className="text-[9px] text-[#8c97b3] truncate">
+                        by {row.authorName} · {th.name} · {row.plays} plays
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleLikeLevel(row)}
+                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 border cursor-pointer ${
+                          likedIds.has(row.id)
+                            ? 'bg-[#4f161d] border-[#ff4d6d] text-[#ff8fa3]'
+                            : 'bg-[#181425] border-[#3a4466] text-[#cbd2e1] hover:text-[#ff8fa3]'
+                        }`}
+                        title="Like level"
+                      >
+                        <Heart className="w-2.5 h-2.5" />
+                        <span>{row.likes}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCloneCommunity(row)}
+                        className="px-1.5 py-0.5 bg-[#20263a] hover:bg-[#2e3854] border border-[#3a4466] text-[#64e3ff] cursor-pointer"
+                        title="Clone into Forge"
+                      >
+                        Clone
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePlayCommunity(row)}
+                        className="px-1.5 py-0.5 bg-[#3ca35a] hover:bg-[#52c472] border border-[#181425] text-[#181425] font-bold cursor-pointer"
+                      >
+                        Play
+                      </button>
+                      {isMine && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteCommunity(row)}
+                          className="p-0.5 text-[#9fa9c2] hover:text-[#ff5e3a] cursor-pointer"
+                          aria-label={`Remove ${row.name}`}
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

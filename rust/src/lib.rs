@@ -180,3 +180,13 @@ pub extern "C" fn engine_return_to_title() {
 pub extern "C" fn engine_get_state() -> u8 {
     with_engine(|e| e.state as u8).unwrap_or(0)
 }
+
+#[no_mangle]
+pub extern "C" fn engine_grant_relic(relic_id: u8) {
+    with_engine(|e| e.grant_relic(relic_id));
+}
+
+#[no_mangle]
+pub extern "C" fn engine_clear_relics() {
+    with_engine(|e| e.clear_relics());
+}

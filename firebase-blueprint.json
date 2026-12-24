@@ -194,6 +194,67 @@
         }
       },
       "required": ["uid", "dateKey", "displayName", "armorId", "difficulty", "score", "timeSec", "updatedAt"]
+    },
+    "CommunityLevel": {
+      "title": "CommunityLevel",
+      "description": "A custom level published from Level Forge to the cloud gallery.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated author Firebase UID."
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9 _\\-\\.]+$",
+          "description": "Public knight display name."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 28,
+          "description": "Custom stage title."
+        },
+        "themeIndex": {
+          "type": "integer",
+          "description": "Biome theme index 0..4."
+        },
+        "width": {
+          "type": "integer",
+          "description": "Level tile width (32, 48, or 64)."
+        },
+        "code": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 6000,
+          "description": "Encoded EK2:/EK1: share string."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "normal", "hard"],
+          "maxLength": 8,
+          "description": "Creator-assigned stage difficulty tag."
+        },
+        "likes": {
+          "type": "integer",
+          "description": "Total community likes."
+        },
+        "plays": {
+          "type": "integer",
+          "description": "Total community plays."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server publish timestamp."
+        }
+      },
+      "required": ["uid", "authorName", "name", "themeIndex", "width", "code", "difficulty", "likes", "plays", "createdAt"]
     }
   },
   "firestore": {
@@ -212,6 +273,10 @@
     "/daily_scores/{entryId}": {
       "schema": { "$ref": "#/entities/DailyScore" },
       "description": "Daily Challenge leaderboard keyed by YYYY-MM-DD_uid."
+    },
+    "/community_levels/{levelId}": {
+      "schema": { "$ref": "#/entities/CommunityLevel" },
+      "description": "Published custom levels from Level Forge."
     }
   }
 }

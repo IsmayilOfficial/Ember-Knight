@@ -135,5 +135,35 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'armorId', 'difficulty', 'score', 'timeSec', 'updatedAt']);
       allow delete: if isValidId(entryId) && isVerifiedUser() && existing().uid == request.auth.uid;
     }
+
+    function isValidCommunityLevel(data) {
+      return data.keys().hasAll(['uid', 'authorName', 'name', 'themeIndex', 'width', 'code', 'difficulty', 'likes', 'plays', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'authorName', 'name', 'themeIndex', 'width', 'code', 'difficulty', 'likes', 'plays', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        isValidDisplayName(data.authorName) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 28 &&
+        data.themeIndex is int && data.themeIndex >= 0 && data.themeIndex <= 4 &&
+        data.width is int && data.width in [32, 48, 64] &&
+        data.code is string && data.code.size() >= 8 && data.code.size() <= 6000 &&
+        (data.code.matches('^EK2:.*') || data.code.matches('^EK1:.*')) &&
+        data.difficulty is string && data.difficulty in ['easy', 'normal', 'hard'] &&
+        data.likes is int && data.likes == 0 &&
+        data.plays is int && data.plays == 0 &&
+        data.createdAt == request.time;
+    }
+
+    // Community Level Forge Gallery
+    match /community_levels/{levelId} {
+      allow get: if isValidId(levelId) && existing().code is string;
+      allow list: if existing().themeIndex is int;
+      allow create: if isValidId(levelId) && isVerifiedUser() && isValidCommunityLevel(incoming());
+      allow update: if isValidId(levelId) && isVerifiedUser() &&
+        (
+          (incoming().diff(existing()).affectedKeys().hasOnly(['likes']) && incoming().likes is int && incoming().likes == existing().likes + 1) ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['plays']) && incoming().plays is int && incoming().plays == existing().plays + 1)
+        );
+      allow delete: if isValidId(levelId) && isVerifiedUser() && existing().uid == request.auth.uid;
+    }
   }
 }
