@@ -227,7 +227,7 @@ export const BadgesModal: React.FC<BadgesModalProps> = ({
                         <>
                           <span aria-hidden="true">·</span>
                           <span className="text-[#fee761]">
-                            {[0, 1, 2, 3, 4]
+                            {[0, 1, 2, 3, 4, 5]
                               .map((s) => `S${s + 1}${state.perfectedCoinStages.includes(s) ? '✓' : '·'}`)
                               .join(' ')}
                           </span>
@@ -237,7 +237,7 @@ export const BadgesModal: React.FC<BadgesModalProps> = ({
                         <>
                           <span aria-hidden="true">·</span>
                           <span className="text-[#7ce8ff]">
-                            {[0, 1, 2, 3, 4]
+                            {[0, 1, 2, 3, 4, 5]
                               .map((s) => `R${s + 1}${state.foundRelics.includes(s) ? '✓' : '·'}`)
                               .join(' ')}
                           </span>

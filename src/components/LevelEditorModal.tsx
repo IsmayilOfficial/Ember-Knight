@@ -7,7 +7,6 @@ import {
   Download,
   Globe,
   Hammer,
-  Heart,
   MoveHorizontal,
   Play,
   Plus,
@@ -15,6 +14,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  Star,
   Trash2,
   Undo2,
   X,
@@ -46,11 +46,13 @@ import {
 interface LevelEditorModalProps {
   levels: CustomLevelData[];
   initialLevelId?: string | null;
+  clearedIds?: string[];
   user?: User | null;
   knightTag?: string;
   onSignIn?: () => Promise<void>;
   onSaveLevels: (levels: CustomLevelData[]) => void;
   onPlayLevel: (level: CustomLevelData) => void;
+  onPlayCommunity?: (row: CommunityLevelRow, decoded: CustomLevelData) => void;
   onCodeShared?: () => void;
   onClose: () => void;
 }
@@ -71,6 +73,7 @@ const THEME_SKY_BOTTOM: Record<number, string> = {
   2: '#505e9c',
   3: '#874259',
   4: '#a83424',
+  5: '#78b8e0',
 };
 
 const THEME_HILL: Record<number, string> = {
@@ -79,19 +82,23 @@ const THEME_HILL: Record<number, string> = {
   2: '#323c6e',
   3: '#452236',
   4: '#2e1116',
+  5: '#274f78',
 };
 
 export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
   levels,
   initialLevelId,
+  clearedIds = [],
   user = null,
   knightTag = 'Ember Knight',
   onSignIn,
   onSaveLevels,
   onPlayLevel,
+  onPlayCommunity,
   onCodeShared,
   onClose,
 }) => {
+  const clearedIdSet = useMemo(() => new Set(clearedIds), [clearedIds]);
   const initialLevel = useMemo(() => {
     if (initialLevelId) {
       const found = levels.find((l) => l.id === initialLevelId);
@@ -416,9 +423,17 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
       return;
     }
     if (user) {
+      setGalleryRows((prev) =>
+        prev.map((r) => (r.id === row.id ? { ...r, plays: r.plays + 1 } : r)),
+      );
       void incrementCommunityPlays(user, row.id);
     }
-    onPlayLevel({ ...decoded, name: row.name });
+    const levelPayload = { ...decoded, name: row.name };
+    if (onPlayCommunity) {
+      onPlayCommunity(row, levelPayload);
+    } else {
+      onPlayLevel(levelPayload);
+    }
   };
 
   const handleCloneCommunity = (row: CommunityLevelRow) => {
@@ -497,8 +512,8 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
   }, [draft.grid]);
 
   const themeBossName =
-    (['Crown Golem', 'Dune Colossus', 'Frost Warden', 'Citadel Overlord', 'Obsidian Wyrm'] as const)[
-      draft.themeIndex % 5
+    (['Moss Titan', 'Canyon Brute', 'Astral Sentinel', 'Crown Golem', 'Ember Wyrm', 'Frost Sovereign'] as const)[
+      draft.themeIndex % 6
     ] ?? 'Crown Golem';
 
   const movingPlatforms = draft.movingPlatforms ?? [];
@@ -806,12 +821,16 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
               {sortedGallery.map((row) => {
                 const th = EDITOR_THEMES[row.themeIndex % EDITOR_THEMES.length];
                 const isMine = Boolean(user && user.uid === row.uid);
+                const isCleared = clearedIdSet.has(row.id);
+                const isStarred = likedIds.has(row.id);
                 const createdCount = creatorCounts[row.authorName] ?? 1;
                 const creatorTier = createdCount >= 3 ? 'Veteran' : createdCount >= 2 ? 'Builder' : 'Creator';
                 return (
                   <div
                     key={row.id}
-                    className="flex items-center justify-between gap-2 bg-[#121521] border border-[#3a4466] px-2 py-1.5"
+                    className={`flex items-center justify-between gap-2 bg-[#121521] border px-2 py-1.5 ${
+                      isCleared ? 'border-[#7ee072]/60' : 'border-[#3a4466]'
+                    }`}
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
@@ -820,8 +839,17 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
                           style={{ backgroundColor: th.ground }}
                         />
                         <span className="font-semibold text-[#f3f0e6] truncate">{row.name}</span>
+                        {isCleared && (
+                          <span
+                            className="inline-flex items-center gap-0.5 px-1 py-0 bg-[#173022] border border-[#7ee072]/70 text-[#7ee072] text-[8px] font-pixel shrink-0"
+                            title="Cleared"
+                          >
+                            <Check className="w-2.5 h-2.5" />
+                            <span>Cleared</span>
+                          </span>
+                        )}
                         <span
-                          className={`text-[9px] uppercase ${
+                          className={`text-[9px] uppercase shrink-0 ${
                             row.difficulty === 'hard'
                               ? 'text-[#ff6e4a]'
                               : row.difficulty === 'easy'
@@ -832,7 +860,7 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
                           {row.difficulty}
                         </span>
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[9px] text-[#8c97b3]">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[9px] text-[#8c97b3]">
                         <button
                           type="button"
                           onClick={() =>
@@ -846,21 +874,25 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
                           <span>{creatorTier}</span>
                           <span className="text-[#f3f0e6]">{row.authorName}</span>
                         </button>
-                        <span>· {th.name.split(' ')[0]} · {row.plays} plays</span>
+                        <span>· {th.name.split(' ')[0]} ·</span>
+                        <span className="inline-flex items-center gap-0.5 tabular-nums" title="Total plays">
+                          <Play className="w-2.5 h-2.5 text-[#9fa9c2]" />
+                          <span>{row.plays}</span>
+                        </span>
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
                         onClick={() => void handleLikeLevel(row)}
-                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 border cursor-pointer ${
-                          likedIds.has(row.id)
-                            ? 'bg-[#4f161d] border-[#ff4d6d] text-[#ff8fa3]'
-                            : 'bg-[#181425] border-[#3a4466] text-[#cbd2e1] hover:text-[#ff8fa3]'
+                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 border cursor-pointer tabular-nums ${
+                          isStarred
+                            ? 'bg-[#382f12] border-[#fee761] text-[#fee761]'
+                            : 'bg-[#181425] border-[#3a4466] text-[#cbd2e1] hover:text-[#fee761]'
                         }`}
-                        title="Like level"
+                        title="Star level"
                       >
-                        <Heart className="w-2.5 h-2.5" />
+                        <Star className="w-2.5 h-2.5" fill={isStarred ? '#fee761' : 'none'} />
                         <span>{row.likes}</span>
                       </button>
                       <button

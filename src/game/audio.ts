@@ -186,6 +186,30 @@ const STAGE_TRACKS: StageTrack[] = [
       'G2', 'R', 'R', 'R', 'C3', 'R', 'R', 'R',
     ],
   },
+  // Track 7: Frostpeak Keep — crystalline glacial citadel synth
+  {
+    bpm: 150,
+    lead: [
+      'A5', 'E5', 'C5', 'E5', 'G5', 'R', 'F5', 'E5',
+      'D5', 'A4', 'F4', 'A4', 'E5', 'R', 'C5', 'R',
+      'F5', 'C5', 'A4', 'C5', 'G5', 'D5', 'B4', 'D5',
+      'E5', 'B4', 'Ab4', 'B4', 'E5', 'R', 'R', 'R',
+      'C6', 'G5', 'E5', 'G5', 'B5', 'F5', 'D5', 'F5',
+      'A5', 'E5', 'C5', 'E5', 'G5', 'R', 'E5', 'C5',
+      'D5', 'F5', 'A5', 'C6', 'B5', 'A5', 'G5', 'E5',
+      'A5', 'R', 'E5', 'R', 'A5', 'R', 'R', 'R',
+    ],
+    bass: [
+      'A2', 'R', 'E3', 'R', 'G2', 'R', 'D3', 'R',
+      'F2', 'R', 'C3', 'R', 'C3', 'R', 'G2', 'R',
+      'D3', 'R', 'A2', 'R', 'G2', 'R', 'D3', 'R',
+      'E2', 'R', 'B2', 'R', 'E2', 'B2', 'E3', 'R',
+      'C3', 'R', 'G3', 'R', 'G2', 'R', 'D3', 'R',
+      'A2', 'R', 'E3', 'R', 'C3', 'R', 'G2', 'R',
+      'D3', 'R', 'A2', 'R', 'E2', 'R', 'B2', 'R',
+      'A2', 'E3', 'A2', 'R', 'A2', 'R', 'R', 'R',
+    ],
+  },
 ];
 
 import type { BossVariant } from './types';
@@ -702,6 +726,9 @@ export class RetroAudioEngine {
     } else if (variant === 'volcano') {
       this.playTone(140, 480, 0.18, 'sawtooth', 0.085, now);
       this.playTone(280, 660, 0.16, 'square', 0.055, now + 0.06);
+    } else if (variant === 'frost') {
+      this.playTone(587.33, 1174.66, 0.15, 'triangle', 0.08, now);
+      this.playTone(880, 1567.98, 0.14, 'square', 0.05, now + 0.045);
     } else {
       this.playTone(190, 420, 0.12, 'square', 0.075, now);
       this.playTone(280, 560, 0.14, 'sawtooth', 0.055, now + 0.08);
@@ -718,6 +745,9 @@ export class RetroAudioEngine {
     } else if (variant === 'volcano') {
       this.playNoise(0.16, 0.1, 600, now);
       this.playTone(290, 95, 0.18, 'sawtooth', 0.085, now);
+    } else if (variant === 'frost') {
+      this.playNoise(0.09, 0.08, 3200, now);
+      this.playTone(1318.51, 523.25, 0.15, 'triangle', 0.075, now);
     } else {
       this.playNoise(0.11, 0.085, 800, now);
       this.playTone(240, 110, 0.13, 'sawtooth', 0.07, now);

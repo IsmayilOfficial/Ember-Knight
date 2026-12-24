@@ -580,7 +580,7 @@ impl GameEngine {
             .next()
             .and_then(|s| s.trim().parse::<usize>().ok())
             .unwrap_or(0)
-            % 5;
+            % 6;
         let par_time = lines
             .next()
             .and_then(|s| s.trim().parse::<f32>().ok())
@@ -967,6 +967,7 @@ impl GameEngine {
                             boss_name: "",
                             arena_min_x: 0.0,
                             arena_max_x: 0.0,
+                            enraged: false,
                         });
                     }
                     b'b' => {
@@ -998,6 +999,7 @@ impl GameEngine {
                             boss_name: "",
                             arena_min_x: 0.0,
                             arena_max_x: 0.0,
+                            enraged: false,
                         });
                     }
                     b'r' => {
@@ -1029,6 +1031,7 @@ impl GameEngine {
                             boss_name: "",
                             arena_min_x: 0.0,
                             arena_max_x: 0.0,
+                            enraged: false,
                         });
                     }
                     b'w' => {
@@ -1060,13 +1063,16 @@ impl GameEngine {
                             boss_name: "",
                             arena_min_x: 0.0,
                             arena_max_x: 0.0,
+                            enraged: false,
                         });
                     }
                     b'M' | b'X' => {
                         let is_final = ch == b'X';
                         let th_id = self.level.theme.id;
                         let variant = if is_final {
-                            if th_id == "volcano" {
+                            if th_id == "frost" {
+                                BossVariant::Frost
+                            } else if th_id == "volcano" {
                                 BossVariant::Volcano
                             } else {
                                 BossVariant::Citadel
@@ -1079,6 +1085,7 @@ impl GameEngine {
                             BossVariant::Spire
                         };
                         let boss_name = match variant {
+                            BossVariant::Frost => "Frost Sovereign",
                             BossVariant::Volcano => "Ember Wyrm",
                             BossVariant::Citadel => "Crown Golem",
                             BossVariant::Meadow => "Moss Titan",
@@ -1086,7 +1093,7 @@ impl GameEngine {
                             BossVariant::Spire => "Astral Sentinel",
                         };
                         let base_hp = match variant {
-                            BossVariant::Volcano => 6,
+                            BossVariant::Frost | BossVariant::Volcano => 6,
                             BossVariant::Citadel => 5,
                             BossVariant::Meadow => 3,
                             _ => 4,
@@ -1129,6 +1136,7 @@ impl GameEngine {
                             boss_name,
                             arena_min_x,
                             arena_max_x,
+                            enraged: false,
                         });
                     }
                     _ => {}
@@ -1632,20 +1640,49 @@ impl GameEngine {
             }
         } else {
             if self.player.wall_jump_lock <= 0.0 {
+                let on_ice = self.player.grounded
+                    && self.level.theme.id == "frost"
+                    && self.player.on_platform.is_none();
+                let braking_or_reversing = on_ice
+                    && ((move_dir == 0.0 && self.player.vx.abs() > 35.0)
+                        || (move_dir != 0.0 && move_dir != self.player.vx.signum() && self.player.vx.abs() > 25.0));
+
                 if move_dir != 0.0 {
                     self.player.facing = move_dir;
-                    let accel = if self.player.grounded { GROUND_ACCEL } else { AIR_ACCEL };
+                    let accel = if self.player.grounded {
+                        if on_ice { GROUND_ACCEL * 0.40 } else { GROUND_ACCEL }
+                    } else {
+                        AIR_ACCEL
+                    };
                     self.player.vx += move_dir * accel * dt;
                     if self.player.vx.abs() > MOVE_SPEED {
                         self.player.vx = self.player.vx.signum() * (self.player.vx.abs() - 420.0 * dt).max(MOVE_SPEED);
                     }
                 } else {
-                    let decel = if self.player.grounded { GROUND_DECEL } else { AIR_DECEL };
+                    let decel = if self.player.grounded {
+                        if on_ice { GROUND_DECEL * 0.16 } else { GROUND_DECEL }
+                    } else {
+                        AIR_DECEL
+                    };
                     if self.player.vx.abs() <= decel * dt {
                         self.player.vx = 0.0;
                     } else {
                         self.player.vx -= self.player.vx.signum() * decel * dt;
                     }
+                }
+
+                if braking_or_reversing && self.rng.next_f32() < 0.45 {
+                    self.particles.push(Particle {
+                        x: self.player.x + self.player.w / 2.0 + (self.rng.next_f32() - 0.5) * 4.0,
+                        y: self.player.y + self.player.h - 1.0,
+                        vx: -self.player.vx * 0.25 + (self.rng.next_f32() - 0.5) * 18.0,
+                        vy: -14.0 - self.rng.next_f32() * 18.0,
+                        life: 0.16,
+                        max_life: 0.16,
+                        color: Color::hex(0xd6faff),
+                        size: 1,
+                        gravity: 80.0,
+                    });
                 }
             }
 
@@ -2410,10 +2447,12 @@ impl GameEngine {
                 self.shake(0.45, 4.0);
                 self.push_sfx("boss_slam");
                 self.push_sfx("stage_clear");
-                let is_final = variant == BossVariant::Volcano || variant == BossVariant::Citadel;
+                let is_final = variant == BossVariant::Frost
+                    || variant == BossVariant::Volcano
+                    || variant == BossVariant::Citadel;
                 self.spawn_burst(ex, ey, Color::hex(0xffca3a), 26, 130.0, 180.0);
                 self.spawn_burst(ex, ey, Color::hex(0xcfd4e6), 18, 100.0, 260.0);
-                let pts = if variant == BossVariant::Volcano {
+                let pts = if variant == BossVariant::Volcano || variant == BossVariant::Frost {
                     2000
                 } else if is_final {
                     1500
@@ -2496,8 +2535,15 @@ impl GameEngine {
             }
             let via_fb = source == 2;
             let combo = self.combo;
+            let kind_str = match kind {
+                EnemyKind::Slime => "slime",
+                EnemyKind::Bat => "bat",
+                EnemyKind::Beetle => "beetle",
+                EnemyKind::Wisp => "wisp",
+                EnemyKind::Boss => "boss",
+            };
             self.push_event(format!(
-                r#"{{"e":"ms","type":"enemy_defeated","combo":{combo},"viaFireball":{via_fb}}}"#
+                r#"{{"e":"ms","type":"enemy_defeated","combo":{combo},"viaFireball":{via_fb},"enemyKind":"{kind_str}"}}"#
             ));
             if self.has_relic(1) {
                 self.vampiric_kills += 1;
@@ -2568,6 +2614,7 @@ impl GameEngine {
                     self.endless_floor, self.score
                 ));
             }
+            self.push_event(r#"{"e":"ms","type":"player_died"}"#.to_string());
             self.emit_hud();
             return;
         }
@@ -2931,8 +2978,26 @@ impl GameEngine {
         let dist_x = p_x - b.x;
         let variant = b.boss_variant;
         let enraged = b.hp <= (b.max_hp + 1) / 2;
-        let cadence = (if enraged { 0.82 } else { 1.0 }) * (if self.new_game_plus { 0.88 } else { 1.0 });
+        let cadence = (if enraged { 0.80 } else { 1.0 }) * (if self.new_game_plus { 0.88 } else { 1.0 });
 
+        if enraged && !b.enraged {
+            let bx = b.x + b.w / 2.0;
+            let by = b.y + b.h / 2.0;
+            let b_top = b.y - 6.0;
+            self.enemies[i].enraged = true;
+            self.shake(0.28, 3.0);
+            self.push_event(format!(r#"{{"e":"sfx","k":"boss_telegraph","v":"{}"}}"#, variant.as_str()));
+            let aura_c = if variant == BossVariant::Frost {
+                Color::hex(0x64e3ff)
+            } else {
+                Color::hex(0xff5e3a)
+            };
+            self.spawn_burst(bx, by, aura_c, 16, 95.0, 90.0);
+            self.spawn_burst(bx, by, Color::hex(0xfee761), 10, 75.0, 60.0);
+            self.spawn_floating_text(bx, b_top, "ENRAGED!", Color::hex(0xff5e3a));
+        }
+
+        let b = &self.enemies[i];
         if dist_x.abs() > 155.0 && b.boss_phase == BossPhase::Idle && b.hp == b.max_hp {
             let mut r = (b.x, b.y, b.w, b.h, b.vx, (b.vy + GRAVITY * dt).min(MAX_FALL), b.grounded);
             self.move_entity_with_collision(&mut r, dt);
@@ -2945,12 +3010,36 @@ impl GameEngine {
             return;
         }
 
+        if b.enraged && self.rng.next_f32() < 0.38 {
+            let ex_c = b.x + b.w / 2.0 + (self.rng.next_f32() - 0.5) * (b.w + 4.0);
+            let ey_c = b.y + b.h * (0.2 + self.rng.next_f32() * 0.75);
+            let sc = if variant == BossVariant::Frost {
+                if self.rng.next_f32() < 0.5 { Color::hex(0xd6faff) } else { Color::hex(0x64e3ff) }
+            } else if self.rng.next_f32() < 0.5 {
+                Color::hex(0xfee761)
+            } else {
+                Color::hex(0xff5e3a)
+            };
+            self.particles.push(Particle {
+                x: ex_c,
+                y: ey_c,
+                vx: (self.rng.next_f32() - 0.5) * 16.0,
+                vy: -24.0 - self.rng.next_f32() * 18.0,
+                life: 0.22,
+                max_life: 0.22,
+                color: sc,
+                size: 1,
+                gravity: -18.0,
+            });
+        }
+
         let telegraph_color = match variant {
             BossVariant::Meadow => Color::hex(0xa7f070),
             BossVariant::Canyon => Color::hex(0xff9f40),
             BossVariant::Spire => Color::hex(0x64e3ff),
             BossVariant::Volcano => Color::hex(0xff5e3a),
             BossVariant::Citadel => Color::hex(0xfee761),
+            BossVariant::Frost => Color::hex(0x64e3ff),
         };
 
         let mut spawn_telegraph_burst = false;
@@ -2975,7 +3064,10 @@ impl GameEngine {
                     if bm.state_timer <= 0.0 {
                         if bm.boss_jump_count >= 1 {
                             bm.boss_phase = BossPhase::Telegraph;
-                            bm.state_timer = (if variant == BossVariant::Citadel || variant == BossVariant::Volcano {
+                            bm.state_timer = (if variant == BossVariant::Citadel
+                                || variant == BossVariant::Volcano
+                                || variant == BossVariant::Frost
+                            {
                                 0.62
                             } else {
                                 0.56
@@ -3012,7 +3104,8 @@ impl GameEngine {
                         spawn_cast_sfx = true;
                         match variant {
                             BossVariant::Meadow => {
-                                for speed_x in [66.0f32, 108.0f32] {
+                                let speeds: &[f32] = if enraged { &[54.0, 92.0, 130.0] } else { &[66.0, 108.0] };
+                                for &speed_x in speeds {
                                     new_projs.push(Projectile {
                                         x: bm.x + bm.w / 2.0 - 3.0,
                                         y: bm.y + 2.0,
@@ -3028,38 +3121,50 @@ impl GameEngine {
                                         color: Color::hex(0xa7f070),
                                     });
                                 }
-                                bm.boss_phase = BossPhase::Jump;
-                                bm.vy = -165.0;
-                                bm.vx = bm.dir * 48.0 * speed_scale;
+                                bm.boss_phase = if enraged { BossPhase::Slam } else { BossPhase::Jump };
+                                bm.vy = if enraged { -195.0 } else { -165.0 };
+                                bm.vx = bm.dir * (if enraged { 56.0 } else { 48.0 }) * speed_scale;
                                 bm.grounded = false;
-                                bm.state_timer = 1.0;
+                                bm.state_timer = 1.05;
                             }
                             BossVariant::Canyon => {
-                                new_projs.push(Projectile {
-                                    x: if bm.dir > 0.0 { bm.x + bm.w } else { bm.x - 8.0 },
-                                    y: bm.y + bm.h - 10.0,
-                                    vx: bm.dir * 108.0 * speed_scale,
-                                    vy: -95.0,
-                                    w: 8.0,
-                                    h: 8.0,
-                                    life: 2.0,
-                                    from_player: false,
-                                    kind: ProjectileKind::Rock,
-                                    gravity: 280.0,
-                                    ground_hugging: true,
-                                    color: Color::hex(0xf7c56a),
-                                });
+                                let rocks: &[(f32, f32)] = if enraged {
+                                    &[(94.0, -105.0), (128.0, -130.0)]
+                                } else {
+                                    &[(108.0, -95.0)]
+                                };
+                                for &(rx, rvy) in rocks {
+                                    new_projs.push(Projectile {
+                                        x: if bm.dir > 0.0 { bm.x + bm.w } else { bm.x - 8.0 },
+                                        y: bm.y + bm.h - 10.0,
+                                        vx: bm.dir * rx * speed_scale,
+                                        vy: rvy,
+                                        w: 8.0,
+                                        h: 8.0,
+                                        life: 2.0,
+                                        from_player: false,
+                                        kind: ProjectileKind::Rock,
+                                        gravity: 280.0,
+                                        ground_hugging: true,
+                                        color: Color::hex(0xf7c56a),
+                                    });
+                                }
                                 bm.boss_phase = BossPhase::Charge;
                                 bm.state_timer = 0.85;
-                                bm.vx = bm.dir * 124.0 * speed_scale;
+                                bm.vx = bm.dir * (if enraged { 144.0 } else { 124.0 }) * speed_scale;
                             }
                             BossVariant::Spire => {
                                 let aim_y = p_y - bm.y;
-                                for spread_vy in [-34.0f32, 0.0, 34.0] {
+                                let spreads: &[f32] = if enraged {
+                                    &[-54.0, -27.0, 0.0, 27.0, 54.0]
+                                } else {
+                                    &[-34.0, 0.0, 34.0]
+                                };
+                                for &spread_vy in spreads {
                                     new_projs.push(Projectile {
                                         x: if bm.dir > 0.0 { bm.x + bm.w } else { bm.x - 6.0 },
                                         y: bm.y + 6.0,
-                                        vx: bm.dir * 116.0 * speed_scale,
+                                        vx: bm.dir * (if enraged { 124.0 } else { 116.0 }) * speed_scale,
                                         vy: spread_vy + (aim_y * 0.35).clamp(-24.0, 24.0),
                                         w: 6.0,
                                         h: 6.0,
@@ -3076,7 +3181,12 @@ impl GameEngine {
                                 bm.state_timer = 0.78 * cadence;
                             }
                             BossVariant::Volcano => {
-                                for speed_x in [48.0f32, 86.0, 124.0] {
+                                let meteors: &[f32] = if enraged {
+                                    &[38.0, 72.0, 108.0, 144.0]
+                                } else {
+                                    &[48.0, 86.0, 124.0]
+                                };
+                                for &speed_x in meteors {
                                     new_projs.push(Projectile {
                                         x: bm.x + bm.w / 2.0 - 4.0,
                                         y: bm.y + 2.0,
@@ -3093,15 +3203,63 @@ impl GameEngine {
                                     });
                                 }
                                 bm.boss_phase = BossPhase::Slam;
-                                bm.vy = -235.0;
-                                bm.vx = bm.dir * 66.0 * speed_scale;
+                                bm.vy = if enraged { -255.0 } else { -235.0 };
+                                bm.vx = bm.dir * (if enraged { 76.0 } else { 66.0 }) * speed_scale;
                                 bm.grounded = false;
                                 bm.state_timer = 1.1;
                             }
                             BossVariant::Citadel => {
+                                if enraged {
+                                    for side in [-1.0f32, 1.0f32] {
+                                        new_projs.push(Projectile {
+                                            x: bm.x + bm.w / 2.0 - 3.0,
+                                            y: bm.y + 4.0,
+                                            vx: side * 82.0 * speed_scale,
+                                            vy: -55.0,
+                                            w: 6.0,
+                                            h: 6.0,
+                                            life: 2.0,
+                                            from_player: false,
+                                            kind: ProjectileKind::Orb,
+                                            gravity: 65.0,
+                                            ground_hugging: false,
+                                            color: Color::hex(0xfee761),
+                                        });
+                                    }
+                                }
                                 bm.boss_phase = BossPhase::Slam;
-                                bm.vy = -255.0;
-                                bm.vx = bm.dir * 72.0 * speed_scale;
+                                bm.vy = if enraged { -275.0 } else { -255.0 };
+                                bm.vx = bm.dir * (if enraged { 80.0 } else { 72.0 }) * speed_scale;
+                                bm.grounded = false;
+                                bm.state_timer = 1.1;
+                            }
+                            BossVariant::Frost => {
+                                let aim_y = p_y - bm.y;
+                                let shards: &[f32] = if enraged {
+                                    &[-42.0, -21.0, 0.0, 21.0, 42.0]
+                                } else {
+                                    &[-22.0, 0.0, 22.0]
+                                };
+                                let shard_vx = if enraged { 148.0 } else { 132.0 };
+                                for &spread_vy in shards {
+                                    new_projs.push(Projectile {
+                                        x: if bm.dir > 0.0 { bm.x + bm.w } else { bm.x - 8.0 },
+                                        y: bm.y + 7.0,
+                                        vx: bm.dir * shard_vx * speed_scale,
+                                        vy: spread_vy + (aim_y * 0.25).clamp(-18.0, 18.0),
+                                        w: 8.0,
+                                        h: 5.0,
+                                        life: 2.0,
+                                        from_player: false,
+                                        kind: ProjectileKind::IceShard,
+                                        gravity: 0.0,
+                                        ground_hugging: false,
+                                        color: Color::hex(0x64e3ff),
+                                    });
+                                }
+                                bm.boss_phase = if enraged { BossPhase::Slam } else { BossPhase::Jump };
+                                bm.vy = if enraged { -235.0 } else { -200.0 };
+                                bm.vx = bm.dir * (if enraged { 74.0 } else { 66.0 }) * speed_scale;
                                 bm.grounded = false;
                                 bm.state_timer = 1.1;
                             }
@@ -3109,7 +3267,12 @@ impl GameEngine {
                     }
                 }
                 BossPhase::Charge => {
-                    bm.vx = bm.dir * (if variant == BossVariant::Canyon { 124.0 } else { 96.0 }) * speed_scale;
+                    let c_speed = if variant == BossVariant::Canyon {
+                        if enraged { 144.0 } else { 124.0 }
+                    } else {
+                        96.0
+                    };
+                    bm.vx = bm.dir * c_speed * speed_scale;
                     if self.rng.next_f32() < 0.6 {
                         spawn_charge_dust = true;
                     }
@@ -3165,7 +3328,15 @@ impl GameEngine {
             self.push_sfx("boss_slam");
             self.shake(0.32, 3.5);
             self.spawn_dust(bx + bw / 2.0, by + bh, 12);
-            let speed = if enraged { 142.0 } else { 122.0 };
+            let shock_color = if variant == BossVariant::Frost {
+                Color::hex(0x64e3ff)
+            } else {
+                Color::hex(0xfee761)
+            };
+            if variant == BossVariant::Frost {
+                self.spawn_burst(bx + bw / 2.0, by + bh - 2.0, Color::hex(0xd6faff), 10, 95.0, 120.0);
+            }
+            let speed = if enraged { 144.0 } else { 122.0 };
             for dir in [-1.0f32, 1.0f32] {
                 self.projectiles.push(Projectile {
                     x: bx + bw / 2.0 - 4.0,
@@ -3179,7 +3350,7 @@ impl GameEngine {
                     kind: ProjectileKind::Shockwave,
                     gravity: 0.0,
                     ground_hugging: true,
-                    color: Color::hex(0xfee761),
+                    color: shock_color,
                 });
             }
         }
@@ -3915,9 +4086,20 @@ impl GameEngine {
                     ProjectileKind::Shockwave => {
                         let pw = pr.w as i32;
                         let ph = pr.h as i32;
+                        let is_icy = pr.color.b > 200;
+                        let outer = if is_icy { Color::hex(0x3acbe8) } else { Color::hex(0xff9f40) };
+                        let inner = if is_icy { Color::hex(0xd6faff) } else { Color::hex(0xfee761) };
                         self.fb.fill_rect(px, py + 1, pw, ph - 1, k);
-                        self.fb.fill_rect(px + 1, py + 2, pw - 2, ph - 2, Color::hex(0xff9f40));
-                        self.fb.fill_rect(px + 2, py + 1, pw - 4, 4, Color::hex(0xfee761));
+                        self.fb.fill_rect(px + 1, py + 2, pw - 2, ph - 2, outer);
+                        self.fb.fill_rect(px + 2, py + 1, pw - 4, 4, inner);
+                    }
+                    ProjectileKind::IceShard => {
+                        self.fb.fill_rect(px + 1, py, 6, 5, k);
+                        self.fb.fill_rect(px, py + 1, 8, 3, k);
+                        self.fb.fill_rect(px + 1, py + 1, 6, 3, Color::hex(0x3acbe8));
+                        self.fb.fill_rect(px + 2, py + 2, 4, 1, Color::hex(0xd6faff));
+                        let tip_x = if pr.vx >= 0.0 { px + 6 } else { px + 1 };
+                        self.fb.fill_rect(tip_x, py + 2, 1, 1, Color::hex(0xffffff));
                     }
                     ProjectileKind::Orb => {
                         self.fb.fill_rect(px, py + 1, 6, 4, k);
@@ -3987,6 +4169,20 @@ impl GameEngine {
                     }
                 }
                 EnemyKind::Boss => {
+                    if e.enraged {
+                        let pulse_a = (85.0 + (self.time * 12.0).sin() * 45.0) as u8;
+                        let aura_c = if e.boss_variant == BossVariant::Frost {
+                            Color::hex(0x64e3ff)
+                        } else {
+                            Color::hex(0xff5e3a)
+                        };
+                        let ew = e.w.round() as i32 + 4;
+                        let eh = e.h.round() as i32 + 4;
+                        self.fb.fill_rect_alpha(ex - 2, ey - 3, ew, 1, aura_c, pulse_a);
+                        self.fb.fill_rect_alpha(ex - 2, ey + eh - 2, ew, 1, aura_c, pulse_a);
+                        self.fb.fill_rect_alpha(ex - 3, ey - 2, 1, eh, aura_c, pulse_a);
+                        self.fb.fill_rect_alpha(ex + ew - 2, ey - 2, 1, eh, aura_c, pulse_a);
+                    }
                     if e.boss_phase == BossPhase::Telegraph {
                         let wx = (e.x + e.w / 2.0).round() as i32;
                         let wy = (e.y - 11.0).round() as i32;
@@ -3997,6 +4193,7 @@ impl GameEngine {
                                 BossVariant::Spire => Color::hex(0x64e3ff),
                                 BossVariant::Volcano => Color::hex(0xff5e3a),
                                 BossVariant::Citadel => Color::hex(0xfee761),
+                                BossVariant::Frost => Color::hex(0x64e3ff),
                             }
                         } else {
                             Color::hex(0xffffff)
@@ -4050,7 +4247,7 @@ impl GameEngine {
 
     fn render_dynamic_lighting(&mut self) {
         let th_id = self.level.theme.id;
-        let is_dark_biome = th_id == "spire" || th_id == "citadel" || th_id == "volcano";
+        let is_dark_biome = th_id == "spire" || th_id == "citadel" || th_id == "volcano" || th_id == "frost";
         let boost = if is_dark_biome { 1.0 } else { 0.55 };
 
         // Subtle player lantern aura on darker biomes
@@ -4059,6 +4256,7 @@ impl GameEngine {
             let py = (self.player.y + self.player.h / 2.0).round() as i32;
             let tint = match th_id {
                 "spire" => Color::hex(0x64e3ff),
+                "frost" => Color::hex(0x9be2ff),
                 "volcano" => Color::hex(0xff9f40),
                 _ => Color::hex(0xffe099),
             };
@@ -4101,14 +4299,14 @@ impl GameEngine {
             }
         }
 
-        // Glowing projectiles (fireballs, orbs, meteors, turret bolts)
+        // Glowing projectiles (fireballs, orbs, ice shards, meteors, turret bolts)
         for pr in &self.projectiles {
             let (r, c, a) = match pr.kind {
                 ProjectileKind::Fireball => (16, Color::hex(0xff9f40), 76),
                 ProjectileKind::TurretBolt | ProjectileKind::Meteor => (16, Color::hex(0xff5e3a), 80),
-                ProjectileKind::Orb => (14, Color::hex(0x64e3ff), 72),
+                ProjectileKind::Orb | ProjectileKind::IceShard => (14, Color::hex(0x64e3ff), 74),
                 ProjectileKind::Spore => (12, Color::hex(0xa7f070), 54),
-                ProjectileKind::Shockwave => (14, Color::hex(0xfee761), 52),
+                ProjectileKind::Shockwave => (14, pr.color, 52),
                 ProjectileKind::Rock => continue,
             };
             self.fb.draw_radial_glow(
@@ -4120,7 +4318,7 @@ impl GameEngine {
             );
         }
 
-        // Boss telegraph energy bloom
+        // Boss enrage & telegraph energy blooms
         for e in &self.enemies {
             if !e.alive {
                 continue;
@@ -4133,21 +4331,38 @@ impl GameEngine {
                     Color::hex(0xff6e4a),
                     56,
                 );
-            } else if e.kind == EnemyKind::Boss && e.boss_phase == BossPhase::Telegraph {
-                let c = match e.boss_variant {
-                    BossVariant::Meadow => Color::hex(0xa7f070),
-                    BossVariant::Canyon => Color::hex(0xff9f40),
-                    BossVariant::Spire => Color::hex(0x64e3ff),
-                    BossVariant::Volcano => Color::hex(0xff5e3a),
-                    BossVariant::Citadel => Color::hex(0xfee761),
-                };
-                self.fb.draw_radial_glow(
-                    (e.x + e.w / 2.0).round() as i32,
-                    (e.y + e.h / 2.0).round() as i32,
-                    32,
-                    c,
-                    82,
-                );
+            } else if e.kind == EnemyKind::Boss {
+                if e.enraged {
+                    let pulse = 1.0 + (self.time * 9.0).sin() * 0.2;
+                    let ec = if e.boss_variant == BossVariant::Frost {
+                        Color::hex(0x64e3ff)
+                    } else {
+                        Color::hex(0xff5e3a)
+                    };
+                    self.fb.draw_radial_glow(
+                        (e.x + e.w / 2.0).round() as i32,
+                        (e.y + e.h / 2.0).round() as i32,
+                        (29.0 * pulse).round() as i32,
+                        ec,
+                        66,
+                    );
+                }
+                if e.boss_phase == BossPhase::Telegraph {
+                    let c = match e.boss_variant {
+                        BossVariant::Meadow => Color::hex(0xa7f070),
+                        BossVariant::Canyon => Color::hex(0xff9f40),
+                        BossVariant::Spire | BossVariant::Frost => Color::hex(0x64e3ff),
+                        BossVariant::Volcano => Color::hex(0xff5e3a),
+                        BossVariant::Citadel => Color::hex(0xfee761),
+                    };
+                    self.fb.draw_radial_glow(
+                        (e.x + e.w / 2.0).round() as i32,
+                        (e.y + e.h / 2.0).round() as i32,
+                        32,
+                        c,
+                        82,
+                    );
+                }
             }
         }
 
@@ -4197,6 +4412,15 @@ impl GameEngine {
                 Color::hex(0x785975),
                 Color::hex(0xa82e46),
                 Color::hex(0xfee761),
+            ),
+            "frost" => (
+                Color::hex(0x2e7aa8),
+                Color::hex(0x64e3ff),
+                Color::hex(0xe8f9ff),
+                Color::hex(0x456b96),
+                Color::hex(0x8ad6f5),
+                Color::hex(0x2c6eb5),
+                Color::hex(0xd6faff),
             ),
             _ => (
                 Color::hex(0xb82e14),
@@ -4311,6 +4535,7 @@ impl GameEngine {
             "canyon" => (Color::hex(0x2c6975), Color::hex(0xd9f5c1)),
             "spire" => (Color::hex(0x1e2c61), Color::hex(0xb8d4ff)),
             "citadel" => (Color::hex(0x3a2040), Color::hex(0xd48ca6)),
+            "frost" => (Color::hex(0x1f527a), Color::hex(0xb8f2ff)),
             _ => (Color::hex(0xd93a1a), Color::hex(0xfee761)),
         };
 
@@ -4482,6 +4707,10 @@ impl GameEngine {
         }
         if !self.is_solid(tx + 1, ty) {
             self.fb.fill_rect(px + TILE_SIZE_I - 1, py, 1, TILE_SIZE_I, t.fill_dark);
+        }
+        if t.id == "frost" {
+            self.fb.fill_rect(px + ((tx * 5 + 2) % 10), py, 4, 1, Color::hex(0xffffff));
+            self.fb.fill_rect(px + ((tx * 7 + 4) % 11), py + 2, 2, 1, Color::hex(0xe8f9ff));
         }
     }
 

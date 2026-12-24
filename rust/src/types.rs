@@ -71,6 +71,7 @@ pub enum BossVariant {
     Spire,
     Citadel,
     Volcano,
+    Frost,
 }
 
 impl BossVariant {
@@ -81,6 +82,7 @@ impl BossVariant {
             BossVariant::Spire => "spire",
             BossVariant::Citadel => "citadel",
             BossVariant::Volcano => "volcano",
+            BossVariant::Frost => "frost",
         }
     }
 }
@@ -141,6 +143,7 @@ pub enum ProjectileKind {
     Shockwave,
     TurretBolt,
     Meteor,
+    IceShard,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -325,6 +328,7 @@ pub struct Enemy {
     pub boss_name: &'static str,
     pub arena_min_x: f32,
     pub arena_max_x: f32,
+    pub enraged: bool,
 }
 
 #[derive(Clone, Debug)]

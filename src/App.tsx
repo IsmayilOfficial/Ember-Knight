@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ArrowUp,
   Award,
+  BookOpen,
   Feather,
   Flame,
   Gamepad2,
@@ -28,6 +29,7 @@ import { BadgeIcon } from './components/BadgeIcon';
 import { BadgesModal } from './components/BadgesModal';
 import { BossIntroCard } from './components/BossIntroCard';
 import { CampfireHubModal } from './components/CampfireHubModal';
+import { CodexModal } from './components/CodexModal';
 import { DEFAULT_KEY_BINDINGS, GameCanvas } from './components/GameCanvas';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { LevelEditorModal } from './components/LevelEditorModal';
@@ -56,11 +58,13 @@ import {
   AchievementDef,
   AchievementState,
   EMPTY_ACHIEVEMENT_STATE,
+  EMPTY_KILLS_BY_KIND,
   loadAchievementState,
   saveAchievementState,
 } from './game/achievements';
 import { sound } from './game/audio';
 import { GameEngine } from './game/rustEngine';
+import type { CommunityLevelRow } from './services/communityLevels';
 import {
   sanitizeKnightName,
   submitDailyScore,
@@ -106,6 +110,7 @@ const DEFAULT_PROGRESS: SavedProgress = {
   dailyBestTimes: {},
   emberShards: 0,
   purchasedSkins: [],
+  clearedCommunityIds: [],
   metaUpgrades: { ...DEFAULT_META_UPGRADES },
   keyBindings: DEFAULT_KEY_BINDINGS,
 };
@@ -160,6 +165,9 @@ function loadProgress(): SavedProgress {
           : 0,
       purchasedSkins: Array.isArray(parsed.purchasedSkins)
         ? [...new Set(parsed.purchasedSkins.filter((s): s is string => typeof s === 'string' && VALID_ARMOR_IDS.has(s)))]
+        : [],
+      clearedCommunityIds: Array.isArray(parsed.clearedCommunityIds)
+        ? [...new Set(parsed.clearedCommunityIds.filter((s): s is string => typeof s === 'string' && s.length > 0))]
         : [],
       metaUpgrades: sanitizeMetaUpgrades(parsed.metaUpgrades),
       keyBindings: sanitizeBindings(parsed.keyBindings),
@@ -269,13 +277,19 @@ export default function App() {
     prevBest: number | null;
     newTime: number;
   } | null>(null);
-  const [activeModal, setActiveModal] = useState<'stages' | 'ranks' | 'badges' | 'controls' | 'editor' | 'practice' | 'campfire' | null>(null);
+  const [activeModal, setActiveModal] = useState<
+    'stages' | 'ranks' | 'badges' | 'controls' | 'editor' | 'practice' | 'campfire' | 'codex' | null
+  >(null);
   const [emberShards, setEmberShards] = useState<number>(initialProgress.current.emberShards ?? 0);
   const [metaUpgrades, setMetaUpgrades] = useState<MetaUpgrades>(() =>
     sanitizeMetaUpgrades(initialProgress.current.metaUpgrades),
   );
   const [customLevels, setCustomLevels] = useState<CustomLevelData[]>(() => loadSavedCustomLevels());
   const [activeCustomLevelId, setActiveCustomLevelId] = useState<string | null>(null);
+  const [clearedCommunityIds, setClearedCommunityIds] = useState<string[]>(
+    () => initialProgress.current.clearedCommunityIds ?? [],
+  );
+  const playingCommunityIdRef = useRef<string | null>(null);
   const [lastPracticeBoss, setLastPracticeBoss] = useState<{ index: number; fullPower: boolean }>({
     index: 0,
     fullPower: false,
@@ -309,7 +323,11 @@ export default function App() {
   const isEndlessUnlocked =
     campaignCleared ||
     bestTime !== null ||
-    Boolean(achievements.unlocked.crown_slayer || achievements.unlocked.volcano_slayer);
+    Boolean(
+      achievements.unlocked.crown_slayer ||
+        achievements.unlocked.volcano_slayer ||
+        achievements.unlocked.frost_slayer,
+    );
   const isNgPlusUnlocked = isEndlessUnlocked;
   const effectiveNgPlus = isNgPlusUnlocked && newGamePlus;
 
@@ -452,6 +470,7 @@ export default function App() {
           dailyBestTimes: patch.dailyBestTimes ?? dailyBestTimes,
           emberShards: patch.emberShards ?? emberShards,
           purchasedSkins: patch.purchasedSkins ?? purchasedSkins,
+          clearedCommunityIds: patch.clearedCommunityIds ?? clearedCommunityIds,
           metaUpgrades: patch.metaUpgrades ?? metaUpgrades,
           keyBindings: patch.keyBindings ?? keyBindings,
         };
@@ -480,6 +499,7 @@ export default function App() {
       dailyBestTimes,
       emberShards,
       purchasedSkins,
+      clearedCommunityIds,
       metaUpgrades,
       keyBindings,
     ],
@@ -557,6 +577,7 @@ export default function App() {
       dailyBestTimes,
       emberShards,
       purchasedSkins,
+      clearedCommunityIds,
       metaUpgrades,
       keyBindings,
     });
@@ -580,6 +601,7 @@ export default function App() {
     dailyBestTimes,
     emberShards,
     purchasedSkins,
+    clearedCommunityIds,
     metaUpgrades,
     keyBindings,
     persistProgress,
@@ -659,6 +681,8 @@ export default function App() {
     let nextDashEvades = prev.dashEvadesCount ?? 0;
     let nextParries = prev.parriesCount ?? 0;
     let nextTotalShards = prev.totalShardsEarned ?? 0;
+    let nextKills = prev.killsByKind ?? EMPTY_KILLS_BY_KIND;
+    let nextTotalDeaths = prev.totalDeaths ?? 0;
     const newlyUnlocked: AchievementDef[] = [];
 
     const addShards = (amount: number) => {
@@ -680,6 +704,15 @@ export default function App() {
         tryUnlock('first_blood');
         if (event.combo >= 4) tryUnlock('combo_master');
         if (event.viaFireball) tryUnlock('power_master');
+        if (event.enemyKind && event.enemyKind in nextKills) {
+          nextKills = {
+            ...nextKills,
+            [event.enemyKind]: nextKills[event.enemyKind] + 1,
+          };
+        }
+        break;
+      case 'player_died':
+        nextTotalDeaths += 1;
         break;
       case 'boss_damaged_fireball':
         tryUnlock('power_master');
@@ -720,11 +753,16 @@ export default function App() {
         break;
       case 'boss_defeated':
         addShards(event.isFinalBoss ? 50 : 35);
+        nextKills = { ...nextKills, boss: nextKills.boss + 1 };
         if (event.bossVariant === 'citadel') {
           tryUnlock('crown_slayer');
         }
         if (event.bossVariant === 'volcano') {
           tryUnlock('volcano_slayer');
+          setCampaignCleared(true);
+        }
+        if (event.bossVariant === 'frost') {
+          tryUnlock('frost_slayer');
           setCampaignCleared(true);
         }
         if (event.isFinalBoss && event.damageTakenDuringBoss === 0) {
@@ -759,14 +797,19 @@ export default function App() {
         if (!nextPracticeBosses.includes(event.bossIndex)) {
           nextPracticeBosses = [...nextPracticeBosses, event.bossIndex].sort((a, b) => a - b);
         }
-        if ([0, 1, 2, 3, 4].every((idx) => nextPracticeBosses.includes(idx))) {
+        if ([0, 1, 2, 3, 4, 5].every((idx) => nextPracticeBosses.includes(idx))) {
           tryUnlock('practice_all');
         }
         break;
-      case 'custom_stage_cleared':
+      case 'custom_stage_cleared': {
         addShards(15);
         tryUnlock('forge_clear');
+        const commId = playingCommunityIdRef.current;
+        if (commId) {
+          setClearedCommunityIds((curr) => (curr.includes(commId) ? curr : [...curr, commId]));
+        }
         break;
+      }
       case 'daily_cleared': {
         addShards(45);
         tryUnlock('daily_clear');
@@ -866,6 +909,8 @@ export default function App() {
     const evadesChanged = nextDashEvades !== (prev.dashEvadesCount ?? 0);
     const parriesChanged = nextParries !== (prev.parriesCount ?? 0);
     const shardsChanged = nextTotalShards !== (prev.totalShardsEarned ?? 0);
+    const killsChanged = nextKills !== (prev.killsByKind ?? EMPTY_KILLS_BY_KIND);
+    const deathsChanged = nextTotalDeaths !== (prev.totalDeaths ?? 0);
     if (
       newlyUnlocked.length > 0 ||
       perfectedChanged ||
@@ -873,7 +918,9 @@ export default function App() {
       practiceChanged ||
       evadesChanged ||
       parriesChanged ||
-      shardsChanged
+      shardsChanged ||
+      killsChanged ||
+      deathsChanged
     ) {
       const nextState: AchievementState = {
         unlocked: nextUnlocked,
@@ -883,6 +930,8 @@ export default function App() {
         dashEvadesCount: nextDashEvades,
         parriesCount: nextParries,
         totalShardsEarned: nextTotalShards,
+        killsByKind: nextKills,
+        totalDeaths: nextTotalDeaths,
       };
       achievementsRef.current = nextState;
       setAchievements(nextState);
@@ -1057,6 +1106,9 @@ export default function App() {
 
   const launchSelectedMode = (modeOverride?: GameMode) => {
     const mode = modeOverride ?? selectedMode;
+    if (mode !== 'custom') {
+      playingCommunityIdRef.current = null;
+    }
     setActiveModal(null);
     clearShrineState();
     setStageNewBadges([]);
@@ -1089,7 +1141,18 @@ export default function App() {
   };
 
   const handlePlayCustomLevel = (level: CustomLevelData) => {
+    playingCommunityIdRef.current = null;
     setActiveCustomLevelId(level.id);
+    setSelectedMode('custom');
+    setActiveModal(null);
+    clearShrineState();
+    setStageNewBadges([]);
+    engineRef.current?.startCustomLevel(toWasmLevelPayload(level));
+    if (startDoubleJump) engineRef.current?.grantRelic(0);
+  };
+
+  const handlePlayCommunityLevel = (row: CommunityLevelRow, level: CustomLevelData) => {
+    playingCommunityIdRef.current = row.id;
     setSelectedMode('custom');
     setActiveModal(null);
     clearShrineState();
@@ -1104,6 +1167,7 @@ export default function App() {
   };
 
   const handleStartPractice = (bossIndex: number, fullPower: boolean) => {
+    playingCommunityIdRef.current = null;
     setLastPracticeBoss({ index: bossIndex, fullPower });
     setSelectedMode('practice');
     setActiveModal(null);
@@ -1111,6 +1175,11 @@ export default function App() {
     setStageNewBadges([]);
     engineRef.current?.startPractice(bossIndex, fullPower);
     if (startDoubleJump) engineRef.current?.grantRelic(0);
+  };
+
+  const handleReturnToTitle = () => {
+    playingCommunityIdRef.current = null;
+    engineRef.current?.returnToTitle();
   };
 
   const handlePrimaryHeaderAction = () => {
@@ -1124,6 +1193,7 @@ export default function App() {
   };
 
   const handleStartStage = (index: number) => {
+    playingCommunityIdRef.current = null;
     setActiveModal(null);
     clearShrineState();
     setStageNewBadges([]);
@@ -1166,7 +1236,7 @@ export default function App() {
         <button
           onClick={() => {
             setActiveModal(null);
-            engineRef.current?.returnToTitle();
+            handleReturnToTitle();
           }}
           className="font-pixel text-sm sm:text-base tracking-wide text-[#fee761] hover:text-[#fff6bd] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#fee761]"
         >
@@ -1178,9 +1248,10 @@ export default function App() {
             onClick={() => {
               setActiveModal(null);
               if (hud.state === 'TITLE_MENU') {
+                playingCommunityIdRef.current = null;
                 engineRef.current?.startNewGame(0);
               } else {
-                engineRef.current?.returnToTitle();
+                handleReturnToTitle();
               }
             }}
             className="hover:text-[#f3f0e6] transition-colors whitespace-nowrap shrink-0"
@@ -1198,6 +1269,12 @@ export default function App() {
             className="hover:text-[#ff9f40] transition-colors whitespace-nowrap shrink-0"
           >
             Campfire
+          </button>
+          <button
+            onClick={() => setActiveModal('codex')}
+            className="hover:text-[#7ee072] transition-colors whitespace-nowrap shrink-0"
+          >
+            Codex
           </button>
           <button
             onClick={() => setActiveModal('ranks')}
@@ -1405,6 +1482,7 @@ export default function App() {
                 Boolean(listeningAction) ||
                 activeModal === 'ranks' ||
                 activeModal === 'editor' ||
+                activeModal === 'codex' ||
                 shrineChoices.length > 0
               }
               scanlines={scanlines}
@@ -1538,7 +1616,7 @@ export default function App() {
                   Ember Knight
                 </h1>
                 <p className="mt-2 text-xs sm:text-sm font-medium text-[#f4f0e8] drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)] max-w-md">
-                  Five pixel worlds, aerial pogo, dash-strike, and 8-bit chiptunes.
+                  Six pixel worlds, aerial pogo, dash-strike, and 8-bit chiptunes.
                 </p>
 
                 {/* Mode & Difficulty selectors */}
@@ -1771,7 +1849,7 @@ export default function App() {
                   {hud.mode === 'custom' && (
                     <button
                       onClick={() => {
-                        engineRef.current?.returnToTitle();
+                        handleReturnToTitle();
                         setActiveModal('editor');
                       }}
                       className="pixel-button px-5 py-2.5 text-[11px] bg-[#2c253d] hover:bg-[#3d3354] text-[#fee761] border-2 border-[#fee761]/80 shadow-[0_4px_0_#161221] whitespace-nowrap shrink-0"
@@ -1780,7 +1858,7 @@ export default function App() {
                     </button>
                   )}
                   <button
-                    onClick={() => engineRef.current?.returnToTitle()}
+                    onClick={handleReturnToTitle}
                     className="pixel-button px-5 py-2.5 text-[11px] bg-[#1e2436] hover:bg-[#2c344d] text-[#cbd2e1] border-2 border-[#cbd2e1]/70 shadow-[0_4px_0_#0b0e17] whitespace-nowrap shrink-0"
                   >
                     Main Menu
@@ -1925,7 +2003,7 @@ export default function App() {
                   {hud.mode === 'custom' && (
                     <button
                       onClick={() => {
-                        engineRef.current?.returnToTitle();
+                        handleReturnToTitle();
                         setActiveModal('editor');
                       }}
                       className="pixel-button px-5 py-3 text-xs bg-[#2c253d] hover:bg-[#3d3354] text-[#fee761] border-2 border-[#fee761]/80 shadow-[0_4px_0_#161221] whitespace-nowrap shrink-0"
@@ -1934,7 +2012,7 @@ export default function App() {
                     </button>
                   )}
                   <button
-                    onClick={() => engineRef.current?.returnToTitle()}
+                    onClick={handleReturnToTitle}
                     className="pixel-button px-5 py-3 text-xs bg-[#1e2436] hover:bg-[#2c344d] text-[#cbd2e1] border-2 border-[#cbd2e1]/70 shadow-[0_4px_0_#0b0e17] whitespace-nowrap shrink-0"
                   >
                     Main Menu
@@ -1972,8 +2050,8 @@ export default function App() {
                         : hud.mode === 'custom'
                           ? hud.stageName
                           : hud.newGamePlus
-                            ? 'Ashen Caldera Conquered'
-                            : 'Caldera Conquered'}
+                            ? 'Ashen Frostpeak Conquered'
+                            : 'Frostpeak Conquered'}
                 </span>
                 <h2 className="mt-2 font-pixel text-2xl sm:text-4xl text-[#fffdf7] drop-shadow-[4px_4px_0_#9e2835]">
                   {hud.mode === 'boss_rush'
@@ -2053,7 +2131,7 @@ export default function App() {
                   {hud.mode === 'custom' && (
                     <button
                       onClick={() => {
-                        engineRef.current?.returnToTitle();
+                        handleReturnToTitle();
                         setActiveModal('editor');
                       }}
                       className="pixel-button px-5 py-3 text-xs bg-[#2c253d] hover:bg-[#3d3354] text-[#fee761] border-2 border-[#fee761]/80 shadow-[0_4px_0_#161221] whitespace-nowrap shrink-0"
@@ -2068,7 +2146,7 @@ export default function App() {
                     {hud.mode === 'practice' ? 'Boss Select' : 'Badges'}
                   </button>
                   <button
-                    onClick={() => engineRef.current?.returnToTitle()}
+                    onClick={handleReturnToTitle}
                     className="pixel-button px-5 py-3 text-xs bg-[#1e2436] hover:bg-[#2c344d] text-[#cbd2e1] border-2 border-[#cbd2e1]/70 shadow-[0_4px_0_#0b0e17] whitespace-nowrap shrink-0"
                   >
                     Main Menu
@@ -2154,11 +2232,11 @@ export default function App() {
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-pixel text-[11px] text-[#fee761]">Boss Rush</span>
                         <span className="text-[11px] text-[#9fa9c2] tabular-nums">
-                          {bossRushBestTime !== null ? `Best ${formatSpeedTime(bossRushBestTime)}` : '5 Guardians'}
+                          {bossRushBestTime !== null ? `Best ${formatSpeedTime(bossRushBestTime)}` : '6 Guardians'}
                         </span>
                       </div>
                       <div className="text-xs text-[#cbd2e1] mt-1">
-                        Fight all five guardians back-to-back on a single timer.
+                        Fight all six guardians back-to-back on a single timer.
                       </div>
                     </button>
 
@@ -2191,7 +2269,7 @@ export default function App() {
                       <div className="text-xs text-[#cbd2e1] mt-1">
                         {isEndlessUnlocked
                           ? 'Procedural ascent with bosses every 5th floor.'
-                          : 'Clear Obsidian Caldera (Stage 5) to unlock endless climbing.'}
+                          : 'Clear Frostpeak Keep (Stage 6) to unlock endless climbing.'}
                       </div>
                     </button>
                   </div>
@@ -2291,6 +2369,7 @@ export default function App() {
               <LevelEditorModal
                 levels={customLevels}
                 initialLevelId={activeCustomLevelId}
+                clearedIds={clearedCommunityIds}
                 user={fbUser}
                 knightTag={knightTag}
                 onSignIn={async () => {
@@ -2298,6 +2377,7 @@ export default function App() {
                 }}
                 onSaveLevels={handleSaveCustomLevels}
                 onPlayLevel={handlePlayCustomLevel}
+                onPlayCommunity={handlePlayCommunityLevel}
                 onCodeShared={() => unlockBadge('forge_share')}
                 onClose={() => setActiveModal(null)}
               />
@@ -2335,10 +2415,25 @@ export default function App() {
                 onOpenStages={() => setActiveModal('stages')}
                 onOpenPractice={() => setActiveModal('practice')}
                 onOpenEditor={() => setActiveModal('editor')}
+                onOpenCodex={() => setActiveModal('codex')}
                 onPlayDaily={() => {
                   setSelectedMode('daily');
                   launchSelectedMode('daily');
                 }}
+                onClose={() => setActiveModal(null)}
+              />
+            )}
+
+            {/* Modal: Career Codex & Bestiary */}
+            {activeModal === 'codex' && (
+              <CodexModal
+                achievements={achievements}
+                highScore={hud.highScore}
+                bestTime={bestTime}
+                bossRushBestTime={bossRushBestTime}
+                bestEndlessFloor={bestEndlessFloor}
+                emberShards={emberShards}
+                clearedCommunityCount={clearedCommunityIds.length}
                 onClose={() => setActiveModal(null)}
               />
             )}
@@ -2540,6 +2635,14 @@ export default function App() {
               )}
 
               <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setActiveModal('codex')}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#7ee072] bg-[#1e2436] hover:bg-[#2b344d] border border-[#7ee072]/45 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Codex</span>
+                </button>
+
                 <button
                   onClick={() => setActiveModal('ranks')}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-[#fee761] bg-[#1e2436] hover:bg-[#2b344d] border border-[#fee761]/45 whitespace-nowrap shrink-0 transition-colors"

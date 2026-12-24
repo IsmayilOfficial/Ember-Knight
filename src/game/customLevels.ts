@@ -49,6 +49,7 @@ export const EDITOR_THEMES = [
   { index: 2, name: 'Starlight Spire', sky: '#262f5c', ground: '#52628f' },
   { index: 3, name: 'Citadel Keep', sky: '#592338', ground: '#6e5c6b' },
   { index: 4, name: 'Obsidian Caldera', sky: '#4f161d', ground: '#ff6e4a' },
+  { index: 5, name: 'Frostpeak Keep', sky: '#274f78', ground: '#64e3ff' },
 ] as const;
 
 export const PALETTE_TILES: PaletteTileDef[] = [
@@ -253,7 +254,7 @@ export function validateCustomLevel(level: CustomLevelData): string | null {
 
 export function toWasmLevelPayload(level: CustomLevelData): string {
   const safeName = level.name.replace(/[\r\n"\\]/g, '').trim() || 'Custom Stage';
-  const lines = [safeName, String(level.themeIndex % 5), String(Math.round(level.parTime))];
+  const lines = [safeName, String(level.themeIndex % 6), String(Math.round(level.parTime))];
   for (const row of level.grid) {
     lines.push(row);
   }
@@ -322,7 +323,7 @@ export function encodeLevelCode(level: CustomLevelData): string {
     .slice(0, 12)
     .map((m) => `${Math.round(m.tx)},${Math.round(m.ty)},${Math.round(m.endTx)},${Math.round(m.endTy)},${Math.round(m.widthTiles)},${m.speed.toFixed(2)}`)
     .join(';');
-  const payload = [safeName, level.themeIndex % 5, level.width, Math.round(level.parTime), rleEncode(flat), mps].join('|');
+  const payload = [safeName, level.themeIndex % 6, level.width, Math.round(level.parTime), rleEncode(flat), mps].join('|');
   return `EK2:${toBase64Url(payload)}`;
 }
 
@@ -336,7 +337,7 @@ export function decodeLevelCode(code: string): CustomLevelData | null {
     const parts = raw.split('|');
     if (parts.length < 5) return null;
     const name = parts[0].trim().slice(0, 28) || 'Shared Stage';
-    const themeIndex = Math.max(0, Math.min(4, parseInt(parts[1], 10) || 0));
+    const themeIndex = Math.max(0, Math.min(5, parseInt(parts[1], 10) || 0));
     const rawW = parseInt(parts[2], 10);
     const width: EditorWidth = rawW === 32 || rawW === 48 || rawW === 64 ? rawW : 48;
     const parTime = Math.max(15, Math.min(300, parseInt(parts[3], 10) || 50));

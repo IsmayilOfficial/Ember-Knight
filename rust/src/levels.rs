@@ -1,14 +1,14 @@
 use crate::types::{Color, LevelDef, LevelTheme, MovingPlatformDef, WeatherKind};
 
-pub const CAMPAIGN_COUNT: usize = 5;
-pub const BOSS_RUSH_COUNT: usize = 5;
+pub const CAMPAIGN_COUNT: usize = 6;
+pub const BOSS_RUSH_COUNT: usize = 6;
 
 fn grid_from_strs(rows: &[&str]) -> Vec<Vec<u8>> {
     rows.iter().map(|r| r.as_bytes().to_vec()).collect()
 }
 
 pub fn theme(index: usize) -> LevelTheme {
-    match index % 5 {
+    match index % 6 {
         0 => LevelTheme {
             id: "meadow",
             sky_top: Color::hex(0x3e89c9),
@@ -105,7 +105,7 @@ pub fn theme(index: usize) -> LevelTheme {
             weather: WeatherKind::Rain,
             music_index: 3,
         },
-        _ => LevelTheme {
+        4 => LevelTheme {
             id: "volcano",
             sky_top: Color::hex(0x1f0b14),
             sky_mid: Color::hex(0x4f161d),
@@ -128,6 +128,30 @@ pub fn theme(index: usize) -> LevelTheme {
             star_color: Color::hex(0xffb878),
             weather: WeatherKind::AshEmbers,
             music_index: 4,
+        },
+        _ => LevelTheme {
+            id: "frost",
+            sky_top: Color::hex(0x142642),
+            sky_mid: Color::hex(0x274f78),
+            sky_bottom: Color::hex(0x91c6e8),
+            sun_color: Color::hex(0xe8f9ff),
+            sun_glow: Color::hex(0x7ce8ff),
+            mountain_far: Color::hex(0x456b96),
+            mountain_near: Color::hex(0x2c486e),
+            cloud_color: Color::hex(0xe8f6ff),
+            cloud_shadow: Color::hex(0xa5cbe6),
+            top_tile_main: Color::hex(0x64e3ff),
+            top_tile_hi: Color::hex(0xd6faff),
+            top_tile_dark: Color::hex(0x2c7da0),
+            fill_main: Color::hex(0x3d5978),
+            fill_alt: Color::hex(0x2a3f59),
+            fill_dark: Color::hex(0x182436),
+            bridge_main: Color::hex(0x8ad6f5),
+            bridge_dark: Color::hex(0x40759c),
+            has_stars: true,
+            star_color: Color::hex(0xd6faff),
+            weather: WeatherKind::SnowSquall,
+            music_index: 7,
         },
     }
 }
@@ -245,7 +269,7 @@ pub fn campaign_level(index: usize) -> LevelDef {
             ]),
             moving_platforms: vec![],
         },
-        _ => LevelDef {
+        4 => LevelDef {
             name: "Obsidian Caldera".to_string(),
             par_time: 76.0,
             theme: theme(4),
@@ -267,6 +291,33 @@ pub fn campaign_level(index: usize) -> LevelDef {
                 tx: 37,
                 ty: 8,
                 end_tx: 39,
+                end_ty: 7,
+                width_tiles: 2,
+                speed: 0.78,
+            }],
+        },
+        _ => LevelDef {
+            name: "Frostpeak Keep".to_string(),
+            par_time: 80.0,
+            theme: theme(5),
+            grid: grid_from_strs(&[
+                "................................................................................",
+                "................................................................................",
+                ".....................................#######....................................",
+                ".....................................D..R..=....................................",
+                ".......................g...........BBBBBBBBB...........A........................",
+                "...............VVV..F.###...b..BBBB...............o.o..BBBB......BBBB...........",
+                "......o.o..w................o........T...............T..............T...........",
+                "..P.........r....^..C...S...K....L..r..h............S........X..........S...G...",
+                "######VV#####..########.#####..##########........#############################..",
+                "======..=====..========.=====..==========........=============================..",
+                "======..=====..========.=====..==========........=============================..",
+                "======..=====..========.=====..==========........=============================..",
+            ]),
+            moving_platforms: vec![MovingPlatformDef {
+                tx: 42,
+                ty: 8,
+                end_tx: 46,
                 end_ty: 7,
                 width_tiles: 2,
                 speed: 0.78,
@@ -357,7 +408,7 @@ pub fn boss_rush_level(round: usize) -> LevelDef {
             ]),
             moving_platforms: vec![],
         },
-        _ => LevelDef {
+        4 => LevelDef {
             name: "Ember Wyrm".to_string(),
             par_time: 42.0,
             theme: theme(4),
@@ -377,11 +428,31 @@ pub fn boss_rush_level(round: usize) -> LevelDef {
             ]),
             moving_platforms: vec![],
         },
+        _ => LevelDef {
+            name: "Frost Sovereign".to_string(),
+            par_time: 40.0,
+            theme: theme(5),
+            grid: grid_from_strs(&[
+                "........................",
+                "........................",
+                "........................",
+                "........................",
+                "....BBBB........BBBB....",
+                "....F..............h....",
+                "..T..................T..",
+                "..P...S....X.....S...G..",
+                "########################",
+                "========================",
+                "========================",
+                "========================",
+            ]),
+            moving_platforms: vec![],
+        },
     }
 }
 
 pub fn generate_endless_floor(floor: u32) -> LevelDef {
-    let theme_idx = ((floor.saturating_sub(1)) as usize) % 5;
+    let theme_idx = ((floor.saturating_sub(1)) as usize) % 6;
     let th = theme(theme_idx);
     let is_boss_floor = floor % 5 == 0;
     let cols: usize = if is_boss_floor { 26 } else { 44 };
@@ -412,7 +483,7 @@ pub fn generate_endless_floor(floor: u32) -> LevelDef {
         rows[7][cols - 6] = b'S';
         rows[4][7] = if floor % 2 == 0 { b'A' } else { b'F' };
         rows[4][cols - 8] = b'h';
-        rows[7][13] = if th.id == "volcano" || th.id == "citadel" {
+        rows[7][13] = if th.id == "volcano" || th.id == "citadel" || th.id == "frost" {
             b'X'
         } else {
             b'M'
@@ -524,7 +595,7 @@ pub fn generate_daily_level(seed_in: u32, date_yyyymmdd: u32) -> LevelDef {
             ^ 0xA5A5_5A5A,
     );
 
-    let theme_idx = (rng.next_u32() as usize) % 5;
+    let theme_idx = (rng.next_u32() as usize) % 6;
     let th = theme(theme_idx);
     let cols: usize = 64;
     let mut rows = vec![vec![b'.'; cols]; 12];
@@ -657,7 +728,7 @@ pub fn generate_daily_level(seed_in: u32, date_yyyymmdd: u32) -> LevelDef {
     rows[7][48] = b'h';
     rows[6][47] = b'T';
     rows[6][60] = b'T';
-    rows[7][54] = if th.id == "volcano" || th.id == "citadel" {
+    rows[7][54] = if th.id == "volcano" || th.id == "citadel" || th.id == "frost" {
         b'X'
     } else {
         b'M'

@@ -14,7 +14,7 @@ export type Difficulty = 'normal' | 'hard';
 
 export type GameMode = 'campaign' | 'boss_rush' | 'endless' | 'custom' | 'practice' | 'daily';
 
-export type BossVariant = 'meadow' | 'canyon' | 'spire' | 'citadel' | 'volcano';
+export type BossVariant = 'meadow' | 'canyon' | 'spire' | 'citadel' | 'volcano' | 'frost';
 
 export type KeyAction = 'left' | 'right' | 'jump' | 'attack' | 'dash';
 
@@ -141,7 +141,7 @@ export interface Projectile {
   h: number;
   life: number;
   fromPlayer: boolean;
-  kind?: 'fireball' | 'spore' | 'rock' | 'orb' | 'shockwave' | 'turret_bolt' | 'meteor';
+  kind?: 'fireball' | 'spore' | 'rock' | 'orb' | 'shockwave' | 'turret_bolt' | 'meteor' | 'ice_shard';
   gravity?: number;
   groundHugging?: boolean;
   color?: string;
@@ -306,7 +306,8 @@ export interface HudSnapshot {
 }
 
 export type GameMilestoneEvent =
-  | { type: 'enemy_defeated'; combo: number; viaFireball: boolean }
+  | { type: 'enemy_defeated'; combo: number; viaFireball: boolean; enemyKind?: EnemyKind }
+  | { type: 'player_died' }
   | { type: 'crate_broken'; cratesInRun: number }
   | { type: 'all_coins_in_stage'; stageIndex: number }
   | { type: 'relic_found'; stageIndex: number }
@@ -372,6 +373,7 @@ export interface SavedProgress {
   dailyBestTimes?: Record<string, number>;
   emberShards?: number;
   purchasedSkins?: string[];
+  clearedCommunityIds?: string[];
   metaUpgrades?: {
     vitality: number;
     emberFlask: number;

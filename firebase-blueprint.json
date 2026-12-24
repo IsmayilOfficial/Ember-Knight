@@ -21,7 +21,7 @@
         },
         "armorId": {
           "type": "string",
-          "enum": ["crimson", "azure", "emerald", "solar", "obsidian"],
+          "enum": ["crimson", "azure", "emerald", "solar", "obsidian", "astral"],
           "maxLength": 16,
           "description": "Equipped knight armor palette ID."
         },
@@ -49,7 +49,7 @@
     },
     "BossRushScore": {
       "title": "BossRushScore",
-      "description": "A player's fastest 4-round Boss Rush gauntlet completion record.",
+      "description": "A player's fastest 6-round Boss Rush gauntlet completion record.",
       "type": "object",
       "properties": {
         "uid": {
@@ -68,7 +68,7 @@
         },
         "armorId": {
           "type": "string",
-          "enum": ["crimson", "azure", "emerald", "solar", "obsidian"],
+          "enum": ["crimson", "azure", "emerald", "solar", "obsidian", "astral"],
           "maxLength": 16,
           "description": "Equipped knight armor palette ID."
         },
@@ -115,7 +115,7 @@
         },
         "armorId": {
           "type": "string",
-          "enum": ["crimson", "azure", "emerald", "solar", "obsidian"],
+          "enum": ["crimson", "azure", "emerald", "solar", "obsidian", "astral"],
           "maxLength": 16,
           "description": "Equipped knight armor palette ID."
         },
@@ -169,7 +169,7 @@
         },
         "armorId": {
           "type": "string",
-          "enum": ["crimson", "azure", "emerald", "solar", "obsidian"],
+          "enum": ["crimson", "azure", "emerald", "solar", "obsidian", "astral"],
           "maxLength": 16,
           "description": "Equipped knight armor palette ID."
         },
@@ -222,7 +222,7 @@
         },
         "themeIndex": {
           "type": "integer",
-          "description": "Biome theme index 0..4."
+          "description": "Biome theme index 0..5."
         },
         "width": {
           "type": "integer",

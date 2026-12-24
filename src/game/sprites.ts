@@ -550,6 +550,59 @@ const SPRITES: Record<string, string[]> = {
     '...kkkkkkk.......kkkkkkk',
     '........................',
   ],
+  // 24x24 Frost Sovereign Boss (Stage 6 Glacial Finale)
+  frost_boss_0: [
+    '.....kk....kk....kk.....',
+    '....kwwk..kddk..kwwk....',
+    '....kdwk..kwwk..kwdk....',
+    '....kDDkkkkddkkkkDDk....',
+    '...kddddddddddddddddk...',
+    '..kddwwwwwwwwwwwwwwddk..',
+    '..kdDDkssDDDDDDsskDDdk..',
+    '..kDDkkwwkDDDDkwwkkDDk..',
+    '..kDDkdddkDDDDkdddkDDk..',
+    '..kDDDkkkDDDDDDkkkDDDk..',
+    '.kZDDddddsswwssddddDDZk.',
+    'kZZDDDkkkDDDDDDkkkDDDZZk',
+    'kZZzDDDDkwwddwwkDDDDzZZk',
+    'kZZzDDdDDkddddkDDdDDzZZk',
+    'kZZkZDDDDDkkkkDDDDDZkZZk',
+    '.kk.kZDDDDssssDDDDZk.kk.',
+    '....kZZDDDDDDDDDDZZk....',
+    '....kZZddk....kddZZk....',
+    '....kZZZZk....kZZZZk....',
+    '...kZDDDDk....kDDDDZk...',
+    '...kZDDDDk....kDDDDZk...',
+    '...kwwwwwk....kwwwwwk...',
+    '...kkkkkkk....kkkkkkk...',
+    '........................',
+  ],
+  frost_boss_1: [
+    '........................',
+    '.....kk....kk....kk.....',
+    '....kwwk..kddk..kwwk....',
+    '....kdwk..kwwk..kwdk....',
+    '....kDDkkkkddkkkkDDk....',
+    '...kddddddddddddddddk...',
+    '..kddwwwwwwwwwwwwwwddk..',
+    '..kdDDkssDDDDDDsskDDdk..',
+    '..kDDkkwwkDDDDkwwkkDDk..',
+    '..kDDkdddkDDDDkdddkDDk..',
+    '.kZDDddddsswwssddddDDZk.',
+    'kZZDDDkkkDDDDDDkkkDDDZZk',
+    'kZZzDDDDkwwddwwkDDDDzZZk',
+    'kZZzDDdDDkddddkDDdDDzZZk',
+    'kZZkZDDDDDkkkkDDDDDZkZZk',
+    '.kk.kZDDDDssssDDDDZk.kk.',
+    '....kZZDDDDDDDDDDZZk....',
+    '....kZZddk....kddZZk....',
+    '....kZZZZk....kZZZZk....',
+    '...kZDDDDk....kDDDDZk...',
+    '...kZDDDDk....kDDDDZk...',
+    '...kwwwwwk....kwwwwwk...',
+    '...kkkkkkk....kkkkkkk...',
+    '........................',
+  ],
   // 20x20 Guardian Mini-Boss (Moss Titan / Canyon Brute / Astral Sentinel)
   miniboss_0: [
     '.....kkkkkkkkkk.....',
@@ -838,7 +891,7 @@ export function drawSprite(
   }
 }
 
-const MINI_BOSS_PALETTES: Record<Exclude<BossVariant, 'citadel' | 'volcano'>, Record<string, string>> = {
+const MINI_BOSS_PALETTES: Record<Exclude<BossVariant, 'citadel' | 'volcano' | 'frost'>, Record<string, string>> = {
   meadow: {
     z: '#4d8c78',
     Z: '#266b43',
@@ -884,6 +937,10 @@ export function drawBossSprite(
     drawSprite(ctx, `wyrm_${frame}`, x, y, flipX);
     return;
   }
+  if (variant === 'frost') {
+    drawSprite(ctx, `frost_boss_${frame}`, x, y, flipX);
+    return;
+  }
   const img = bakeSprite(`miniboss_${frame}`, flipX, MINI_BOSS_PALETTES[variant], `mb_${variant}`);
   ctx.drawImage(img, Math.round(x), Math.round(y));
 }
@@ -892,6 +949,18 @@ export function getHeroPreviewDataUrl(armorId: ArmorPaletteId): string {
   const armor = ARMOR_PALETTES.find((p) => p.id === armorId) ?? ARMOR_PALETTES[0];
   const img = bakeSprite('hero_idle_0', false, armor.overrides, armor.id);
   return img.toDataURL();
+}
+
+export function getEnemyPreviewDataUrl(kind: 'slime' | 'bat' | 'beetle' | 'wisp'): string {
+  const img = bakeSprite(`${kind}_0`, false);
+  return img.toDataURL();
+}
+
+export function getBossPreviewDataUrl(variant: BossVariant): string {
+  if (variant === 'citadel') return bakeSprite('boss_0', false).toDataURL();
+  if (variant === 'volcano') return bakeSprite('wyrm_0', false).toDataURL();
+  if (variant === 'frost') return bakeSprite('frost_boss_0', false).toDataURL();
+  return bakeSprite('miniboss_0', false, MINI_BOSS_PALETTES[variant], `mb_${variant}`).toDataURL();
 }
 
 export function drawHeartIcon(

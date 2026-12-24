@@ -28,7 +28,7 @@ service cloud.firestore {
     }
 
     function isValidArmor(armorId) {
-      return armorId is string && armorId.size() <= 16 && armorId in ['crimson', 'azure', 'emerald', 'solar', 'obsidian'];
+      return armorId is string && armorId.size() <= 16 && armorId in ['crimson', 'azure', 'emerald', 'solar', 'obsidian', 'astral'];
     }
 
     function isValidDifficulty(diff) {
@@ -143,7 +143,7 @@ service cloud.firestore {
         data.uid == request.auth.uid &&
         isValidDisplayName(data.authorName) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 28 &&
-        data.themeIndex is int && data.themeIndex >= 0 && data.themeIndex <= 4 &&
+        data.themeIndex is int && data.themeIndex >= 0 && data.themeIndex <= 5 &&
         data.width is int && data.width in [32, 48, 64] &&
         data.code is string && data.code.size() >= 8 && data.code.size() <= 6000 &&
         (data.code.matches('^EK2:.*') || data.code.matches('^EK1:.*')) &&

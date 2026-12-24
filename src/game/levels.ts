@@ -260,6 +260,56 @@ export const LEVELS: LevelDefinition[] = [
       { tx: 37, ty: 8, endTx: 39, endTy: 7, widthTiles: 2, speed: 0.78 },
     ],
   },
+  {
+    id: 6,
+    name: 'Frostpeak Keep',
+    subtitle: 'Glacial Citadel',
+    parTime: 80,
+    relicName: 'Glacial Crown',
+    theme: {
+      id: 'frost',
+      skyTop: '#142642',
+      skyMid: '#274f78',
+      skyBottom: '#91c6e8',
+      sunColor: '#e8f9ff',
+      sunGlow: '#7ce8ff',
+      mountainFar: '#456b96',
+      mountainNear: '#2c486e',
+      cloudColor: '#e8f6ff',
+      cloudShadow: '#a5cbe6',
+      topTileMain: '#64e3ff',
+      topTileHi: '#d6faff',
+      topTileDark: '#2c7da0',
+      fillMain: '#3d5978',
+      fillAlt: '#2a3f59',
+      fillDark: '#182436',
+      bridgeMain: '#8ad6f5',
+      bridgeDark: '#40759c',
+      hasStars: true,
+      starColor: '#d6faff',
+      weather: 'snow_squall',
+      musicIndex: 7,
+      accentColor: '#64e3ff',
+    },
+    grid: [
+      //01234567890123456789012345678901234567890123456789012345678901234567890123456789
+      '................................................................................', // 0
+      '................................................................................', // 1
+      '.....................................#######....................................', // 2
+      '.....................................D..R..=....................................', // 3
+      '.......................g...........BBBBBBBBB...........A........................', // 4
+      '...............VVV..F.###...b..BBBB...............o.o..BBBB......BBBB...........', // 5
+      '......o.o..w................o........T...............T..............T...........', // 6
+      '..P.........r....^..C...S...K....L..r..h............S........X..........S...G...', // 7
+      '######VV#####..########.#####..##########........#############################..', // 8
+      '======..=====..========.=====..==========........=============================..', // 9
+      '======..=====..========.=====..==========........=============================..', // 10
+      '======..=====..========.=====..==========........=============================..', // 11
+    ],
+    movingPlatforms: [
+      { tx: 42, ty: 8, endTx: 46, endTy: 7, widthTiles: 2, speed: 0.78 },
+    ],
+  },
 ];
 
 export const TITLE_SHOWCASE_LEVEL = LEVELS[0];
@@ -356,7 +406,7 @@ export const BOSS_RUSH_LEVELS: LevelDefinition[] = [
   {
     id: 105,
     name: 'Ember Wyrm',
-    subtitle: 'Boss Rush · Final Round',
+    subtitle: 'Boss Rush · Round 5',
     relicName: '',
     parTime: 42,
     theme: LEVELS[4].theme,
@@ -367,6 +417,28 @@ export const BOSS_RUSH_LEVELS: LevelDefinition[] = [
       '........................',
       '....BVVB........BVVB....',
       '....A..............h....',
+      '..T..................T..',
+      '..P...S....X.....S...G..',
+      '########################',
+      '========================',
+      '========================',
+      '========================',
+    ],
+  },
+  {
+    id: 106,
+    name: 'Frost Sovereign',
+    subtitle: 'Boss Rush · Final Round',
+    relicName: '',
+    parTime: 40,
+    theme: LEVELS[5].theme,
+    grid: [
+      '........................',
+      '........................',
+      '........................',
+      '........................',
+      '....BBBB........BBBB....',
+      '....F..............h....',
       '..T..................T..',
       '..P...S....X.....S...G..',
       '########################',
@@ -406,7 +478,9 @@ export function generateEndlessFloor(floor: number): LevelDefinition {
     rows[4][7] = floor % 2 === 0 ? 'A' : 'F';
     rows[4][cols - 8] = 'h';
     rows[7][13] =
-      themeLevel.theme.id === 'volcano' || themeLevel.theme.id === 'citadel' ? 'X' : 'M';
+      themeLevel.theme.id === 'volcano' || themeLevel.theme.id === 'citadel' || themeLevel.theme.id === 'frost'
+        ? 'X'
+        : 'M';
     rows[7][cols - 3] = 'G';
     rows[6][2] = 'T';
     rows[6][cols - 3] = 'T';

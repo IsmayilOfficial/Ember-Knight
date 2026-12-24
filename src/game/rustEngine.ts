@@ -261,7 +261,7 @@ export class GameEngine {
   }
 
   public startPractice(bossIndex: number, fullPower = false): void {
-    const idx = Math.max(0, Math.min(4, Math.floor(bossIndex)));
+    const idx = Math.max(0, Math.min(5, Math.floor(bossIndex)));
     const fp = fullPower ? 1 : 0;
     this.withWasm((w) => w.engine_start_practice(idx, fp), true);
   }

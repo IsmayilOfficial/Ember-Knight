@@ -265,6 +265,9 @@ pub fn draw_boss_sprite(
         BossVariant::Volcano => {
             draw_matrix(fb, if frame == 0 { WYRM_0 } else { WYRM_1 }, x, y, flip_x, 255, None, None);
         }
+        BossVariant::Frost => {
+            draw_matrix(fb, if frame == 0 { FROST_BOSS_0 } else { FROST_BOSS_1 }, x, y, flip_x, 255, None, None);
+        }
         _ => {
             draw_matrix(
                 fb,
@@ -293,6 +296,7 @@ pub fn draw_boss_sprite_flash(
     let rows = match variant {
         BossVariant::Citadel => if frame == 0 { BOSS_0 } else { BOSS_1 },
         BossVariant::Volcano => if frame == 0 { WYRM_0 } else { WYRM_1 },
+        BossVariant::Frost => if frame == 0 { FROST_BOSS_0 } else { FROST_BOSS_1 },
         _ => if frame == 0 { MINIBOSS_0 } else { MINIBOSS_1 },
     };
     draw_matrix_solid(fb, rows, x, y, flip_x, color, alpha);
@@ -675,6 +679,60 @@ const WYRM_1: &[&str] = &[
     "....kRRRRRk.....kRRRRRk.",
     "...kxxkxxk.......kxxkxxk",
     "...kkkkkkk.......kkkkkkk",
+    "........................",
+];
+
+const FROST_BOSS_0: &[&str] = &[
+    ".....kk....kk....kk.....",
+    "....kwwk..kddk..kwwk....",
+    "....kdwk..kwwk..kwdk....",
+    "....kDDkkkkddkkkkDDk....",
+    "...kddddddddddddddddk...",
+    "..kddwwwwwwwwwwwwwwddk..",
+    "..kdDDkssDDDDDDsskDDdk..",
+    "..kDDkkwwkDDDDkwwkkDDk..",
+    "..kDDkdddkDDDDkdddkDDk..",
+    "..kDDDkkkDDDDDDkkkDDDk..",
+    ".kZDDddddsswwssddddDDZk.",
+    "kZZDDDkkkDDDDDDkkkDDDZZk",
+    "kZZzDDDDkwwddwwkDDDDzZZk",
+    "kZZzDDdDDkddddkDDdDDzZZk",
+    "kZZkZDDDDDkkkkDDDDDZkZZk",
+    ".kk.kZDDDDssssDDDDZk.kk.",
+    "....kZZDDDDDDDDDDZZk....",
+    "....kZZddk....kddZZk....",
+    "....kZZZZk....kZZZZk....",
+    "...kZDDDDk....kDDDDZk...",
+    "...kZDDDDk....kDDDDZk...",
+    "...kwwwwwk....kwwwwwk...",
+    "...kkkkkkk....kkkkkkk...",
+    "........................",
+];
+
+const FROST_BOSS_1: &[&str] = &[
+    "........................",
+    ".....kk....kk....kk.....",
+    "....kwwk..kddk..kwwk....",
+    "....kdwk..kwwk..kwdk....",
+    "....kDDkkkkddkkkkDDk....",
+    "...kddddddddddddddddk...",
+    "..kddwwwwwwwwwwwwwwddk..",
+    "..kdDDkssDDDDDDsskDDdk..",
+    "..kDDkkwwkDDDDkwwkkDDk..",
+    "..kDDkdddkDDDDkdddkDDk..",
+    ".kZDDddddsswwssddddDDZk.",
+    "kZZDDDkkkDDDDDDkkkDDDZZk",
+    "kZZzDDDDkwwddwwkDDDDzZZk",
+    "kZZzDDdDDkddddkDDdDDzZZk",
+    "kZZkZDDDDDkkkkDDDDDZkZZk",
+    ".kk.kZDDDDssssDDDDZk.kk.",
+    "....kZZDDDDDDDDDDZZk....",
+    "....kZZddk....kddZZk....",
+    "....kZZZZk....kZZZZk....",
+    "...kZDDDDk....kDDDDZk...",
+    "...kZDDDDk....kDDDDZk...",
+    "...kwwwwwk....kwwwwwk...",
+    "...kkkkkkk....kkkkkkk...",
     "........................",
 ];
 

@@ -24,6 +24,14 @@ export interface AchievementDef {
   icon: BadgeIconKind;
 }
 
+export interface CareerKillsByKind {
+  slime: number;
+  bat: number;
+  beetle: number;
+  wisp: number;
+  boss: number;
+}
+
 export interface AchievementState {
   unlocked: Record<string, string>; // id -> ISO date string
   perfectedCoinStages: number[]; // stage indices where 100% coins collected
@@ -32,6 +40,8 @@ export interface AchievementState {
   dashEvadesCount?: number; // career dash evades
   parriesCount?: number; // career projectile parries
   totalShardsEarned?: number; // lifetime Ember Shards earned
+  killsByKind?: CareerKillsByKind; // lifetime kills by enemy archetype
+  totalDeaths?: number; // lifetime deaths
 }
 
 export const ACHIEVEMENTS_STORAGE_KEY = 'ember_knight_achievements_v1';
@@ -76,7 +86,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'full_vault',
     title: 'Royal Mint',
-    description: 'Collect every coin across all five worlds.',
+    description: 'Collect every coin across all six worlds.',
     category: 'collection',
     points: 400,
     accent: '#ffca3a',
@@ -121,7 +131,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'flawless_boss',
     title: 'Untouchable',
-    description: 'Defeat the Crown Golem or Ember Wyrm without taking damage.',
+    description: 'Defeat the Crown Golem, Ember Wyrm, or Frost Sovereign without taking damage.',
     category: 'mastery',
     points: 500,
     accent: '#ff6e4a',
@@ -130,7 +140,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'hard_victory',
     title: 'Ember Legend',
-    description: 'Conquer all five worlds on Hard Mode.',
+    description: 'Conquer all six worlds on Hard Mode.',
     category: 'mastery',
     points: 500,
     accent: '#ff5e3a',
@@ -166,7 +176,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'all_relics',
     title: 'Grand Archivist',
-    description: 'Recover all five hidden relics across the kingdom.',
+    description: 'Recover all six hidden relics across the kingdom.',
     category: 'collection',
     points: 500,
     accent: '#3acbe8',
@@ -184,7 +194,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'boss_rusher',
     title: 'Gauntlet Champion',
-    description: 'Defeat all five guardians in Boss Rush mode.',
+    description: 'Defeat all six guardians in Boss Rush mode.',
     category: 'speed',
     points: 400,
     accent: '#ffca3a',
@@ -209,6 +219,15 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     icon: 'flame',
   },
   {
+    id: 'frost_slayer',
+    title: 'Shattered Crown',
+    description: 'Defeat the Frost Sovereign in Frostpeak Keep.',
+    category: 'combat',
+    points: 450,
+    accent: '#64e3ff',
+    icon: 'crown',
+  },
+  {
     id: 'pogo_master',
     title: 'Sky Pogo',
     description: 'Bounce off a foe, crate, or spike using Down + Slash.',
@@ -220,7 +239,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'ng_plus_victory',
     title: 'Ashen Paragon',
-    description: 'Conquer all five worlds in New Game Plus.',
+    description: 'Conquer all six worlds in New Game Plus.',
     category: 'mastery',
     points: 600,
     accent: '#ffca3a',
@@ -238,7 +257,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   {
     id: 'practice_all',
     title: 'Scholar of War',
-    description: 'Defeat all five bosses in the Practice Arena.',
+    description: 'Defeat all six bosses in the Practice Arena.',
     category: 'mastery',
     points: 450,
     accent: '#fee761',
@@ -351,6 +370,14 @@ export const ACHIEVEMENT_MAP: Record<string, AchievementDef> = Object.fromEntrie
   ACHIEVEMENTS.map((a) => [a.id, a]),
 );
 
+export const EMPTY_KILLS_BY_KIND: CareerKillsByKind = {
+  slime: 0,
+  bat: 0,
+  beetle: 0,
+  wisp: 0,
+  boss: 0,
+};
+
 export const EMPTY_ACHIEVEMENT_STATE: AchievementState = {
   unlocked: {},
   perfectedCoinStages: [],
@@ -359,6 +386,8 @@ export const EMPTY_ACHIEVEMENT_STATE: AchievementState = {
   dashEvadesCount: 0,
   parriesCount: 0,
   totalShardsEarned: 0,
+  killsByKind: { ...EMPTY_KILLS_BY_KIND },
+  totalDeaths: 0,
 };
 
 export function loadAchievementState(): AchievementState {
@@ -373,6 +402,8 @@ export function loadAchievementState(): AchievementState {
         dashEvadesCount: 0,
         parriesCount: 0,
         totalShardsEarned: 0,
+        killsByKind: { ...EMPTY_KILLS_BY_KIND },
+        totalDeaths: 0,
       };
     }
     const parsed = JSON.parse(raw) as Partial<AchievementState>;
@@ -385,13 +416,13 @@ export function loadAchievementState(): AchievementState {
       }
     }
     const perfectedCoinStages = Array.isArray(parsed.perfectedCoinStages)
-      ? [...new Set(parsed.perfectedCoinStages.filter((n) => typeof n === 'number' && n >= 0 && n < 5))]
+      ? [...new Set(parsed.perfectedCoinStages.filter((n) => typeof n === 'number' && n >= 0 && n < 6))]
       : [];
     const foundRelics = Array.isArray(parsed.foundRelics)
-      ? [...new Set(parsed.foundRelics.filter((n) => typeof n === 'number' && n >= 0 && n < 5))]
+      ? [...new Set(parsed.foundRelics.filter((n) => typeof n === 'number' && n >= 0 && n < 6))]
       : [];
     const practiceDefeatedBosses = Array.isArray(parsed.practiceDefeatedBosses)
-      ? [...new Set(parsed.practiceDefeatedBosses.filter((n) => typeof n === 'number' && n >= 0 && n < 5))]
+      ? [...new Set(parsed.practiceDefeatedBosses.filter((n) => typeof n === 'number' && n >= 0 && n < 6))]
       : [];
     const dashEvadesCount =
       typeof parsed.dashEvadesCount === 'number' && Number.isFinite(parsed.dashEvadesCount)
@@ -405,6 +436,22 @@ export function loadAchievementState(): AchievementState {
       typeof parsed.totalShardsEarned === 'number' && Number.isFinite(parsed.totalShardsEarned)
         ? Math.max(0, Math.floor(parsed.totalShardsEarned))
         : 0;
+    const rawKills = (
+      parsed.killsByKind && typeof parsed.killsByKind === 'object' ? parsed.killsByKind : {}
+    ) as Partial<Record<keyof CareerKillsByKind, unknown>>;
+    const numOrZero = (v: unknown): number =>
+      typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
+    const killsByKind: CareerKillsByKind = {
+      slime: numOrZero(rawKills.slime),
+      bat: numOrZero(rawKills.bat),
+      beetle: numOrZero(rawKills.beetle),
+      wisp: numOrZero(rawKills.wisp),
+      boss: numOrZero(rawKills.boss),
+    };
+    const totalDeaths =
+      typeof parsed.totalDeaths === 'number' && Number.isFinite(parsed.totalDeaths)
+        ? Math.max(0, Math.floor(parsed.totalDeaths))
+        : 0;
     return {
       unlocked,
       perfectedCoinStages,
@@ -413,6 +460,8 @@ export function loadAchievementState(): AchievementState {
       dashEvadesCount,
       parriesCount,
       totalShardsEarned,
+      killsByKind,
+      totalDeaths,
     };
   } catch {
     return {
@@ -423,6 +472,8 @@ export function loadAchievementState(): AchievementState {
       dashEvadesCount: 0,
       parriesCount: 0,
       totalShardsEarned: 0,
+      killsByKind: { ...EMPTY_KILLS_BY_KIND },
+      totalDeaths: 0,
     };
   }
 }

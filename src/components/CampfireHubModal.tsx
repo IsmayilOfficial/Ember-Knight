@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
   Check,
   Compass,
   Flame,
@@ -42,6 +43,7 @@ interface CampfireHubModalProps {
   onOpenStages: () => void;
   onOpenPractice: () => void;
   onOpenEditor: () => void;
+  onOpenCodex?: () => void;
   onPlayDaily: () => void;
   onClose: () => void;
 }
@@ -262,6 +264,7 @@ export const CampfireHubModal: React.FC<CampfireHubModalProps> = ({
   onOpenStages,
   onOpenPractice,
   onOpenEditor,
+  onOpenCodex,
   onPlayDaily,
   onClose,
 }) => {
@@ -510,7 +513,7 @@ export const CampfireHubModal: React.FC<CampfireHubModalProps> = ({
                 </div>
               </div>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className={`grid grid-cols-2 ${onOpenCodex ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-2`}>
               <button
                 type="button"
                 onClick={onOpenStages}
@@ -543,6 +546,16 @@ export const CampfireHubModal: React.FC<CampfireHubModalProps> = ({
                 <Hammer className="w-3.5 h-3.5" />
                 <span>Forge</span>
               </button>
+              {onOpenCodex && (
+                <button
+                  type="button"
+                  onClick={onOpenCodex}
+                  className="pixel-button inline-flex items-center justify-center gap-1.5 py-2 px-2 text-[9px] bg-[#1e2436] hover:bg-[#2b344d] text-[#7ee072] border border-[#7ee072]/55 col-span-2 sm:col-span-1"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Codex</span>
+                </button>
+              )}
             </div>
           </div>
         )}
