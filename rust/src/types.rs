@@ -92,6 +92,7 @@ pub enum ArmorPaletteId {
     Emerald = 2,
     Solar = 3,
     Obsidian = 4,
+    Astral = 5,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

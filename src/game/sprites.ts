@@ -2,12 +2,14 @@
 
 import type { BossVariant } from './types';
 
-export type ArmorPaletteId = 'crimson' | 'azure' | 'emerald' | 'solar' | 'obsidian';
+export type ArmorPaletteId = 'crimson' | 'azure' | 'emerald' | 'solar' | 'obsidian' | 'astral';
 
 export interface ArmorPaletteDef {
   id: ArmorPaletteId;
   name: string;
+  capeName: string;
   unlockHint: string;
+  shardCost: number;
   requiredBadgeId?: string;
   requiredBadgeCount?: number;
   swatch: [string, string, string]; // cloak, armor, trim
@@ -17,15 +19,19 @@ export interface ArmorPaletteDef {
 export const ARMOR_PALETTES: ArmorPaletteDef[] = [
   {
     id: 'crimson',
-    name: 'Crimson Knight',
+    name: 'Ember Knight',
+    capeName: 'Crimson Mantle',
     unlockHint: 'Default armor',
+    shardCost: 0,
     swatch: ['#d9483b', '#b8c0d8', '#fee761'],
     overrides: {},
   },
   {
     id: 'azure',
-    name: 'Azure Paladin',
-    unlockHint: 'Unlock Coin Sweeper or 2 badges',
+    name: 'Frost Warden',
+    capeName: 'Glacier Cloak',
+    unlockHint: '45 Shards, Coin Sweeper, or 2 badges',
+    shardCost: 45,
     requiredBadgeId: 'coin_sweeper',
     requiredBadgeCount: 2,
     swatch: ['#3478e6', '#d8e4f5', '#64e3ff'],
@@ -40,8 +46,10 @@ export const ARMOR_PALETTES: ArmorPaletteDef[] = [
   },
   {
     id: 'emerald',
-    name: 'Emerald Ranger',
-    unlockHint: 'Unlock Iron Cloak or 4 badges',
+    name: 'Sylvan Ranger',
+    capeName: 'Moss Drape',
+    unlockHint: '65 Shards, Iron Cloak, or 4 badges',
+    shardCost: 65,
     requiredBadgeId: 'no_hit_stage',
     requiredBadgeCount: 4,
     swatch: ['#2fa85b', '#d4c39e', '#b5f576'],
@@ -56,8 +64,10 @@ export const ARMOR_PALETTES: ArmorPaletteDef[] = [
   },
   {
     id: 'solar',
-    name: 'Solar Gold',
-    unlockHint: 'Unlock Crown Breaker or 7 badges',
+    name: 'Gilded Paladin',
+    capeName: 'Sunflare Cape',
+    unlockHint: '110 Shards, Crown Breaker, or 7 badges',
+    shardCost: 110,
     requiredBadgeId: 'crown_slayer',
     requiredBadgeCount: 7,
     swatch: ['#e0523d', '#ffca3a', '#fff6bd'],
@@ -72,8 +82,10 @@ export const ARMOR_PALETTES: ArmorPaletteDef[] = [
   },
   {
     id: 'obsidian',
-    name: 'Obsidian Phantom',
-    unlockHint: 'Unlock Untouchable or 10 badges',
+    name: 'Obsidian Reaper',
+    capeName: 'Magma Shroud',
+    unlockHint: '150 Shards, Untouchable, or 10 badges',
+    shardCost: 150,
     requiredBadgeId: 'flawless_boss',
     requiredBadgeCount: 10,
     swatch: ['#ff5e3a', '#4a4361', '#fee761'],
@@ -86,13 +98,33 @@ export const ARMOR_PALETTES: ArmorPaletteDef[] = [
       A: '#2e2942',
     },
   },
+  {
+    id: 'astral',
+    name: 'Starlight Sovereign',
+    capeName: 'Nebula Veil',
+    unlockHint: '220 Shards, Grand Archivist, or 14 badges',
+    shardCost: 220,
+    requiredBadgeId: 'all_relics',
+    requiredBadgeCount: 14,
+    swatch: ['#8e6bff', '#d8d0ff', '#64e3ff'],
+    overrides: {
+      r: '#8e6bff',
+      R: '#4b2fb8',
+      o: '#64e3ff',
+      y: '#fff6bd',
+      a: '#d8d0ff',
+      A: '#6c5ba6',
+    },
+  },
 ];
 
 export function isArmorUnlocked(
   armor: ArmorPaletteDef,
   unlockedBadgeIds: Record<string, string>,
+  purchasedSkins?: string[],
 ): boolean {
-  if (!armor.requiredBadgeId && !armor.requiredBadgeCount) return true;
+  if (!armor.requiredBadgeId && !armor.requiredBadgeCount && armor.shardCost <= 0) return true;
+  if (purchasedSkins && purchasedSkins.includes(armor.id)) return true;
   if (armor.requiredBadgeId && unlockedBadgeIds[armor.requiredBadgeId]) return true;
   if (
     armor.requiredBadgeCount !== undefined &&

@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { BadgeIcon } from './components/BadgeIcon';
 import { BadgesModal } from './components/BadgesModal';
+import { BossIntroCard } from './components/BossIntroCard';
 import { CampfireHubModal } from './components/CampfireHubModal';
 import { DEFAULT_KEY_BINDINGS, GameCanvas } from './components/GameCanvas';
 import { LeaderboardModal } from './components/LeaderboardModal';
@@ -34,6 +35,7 @@ import { PracticeModal } from './components/PracticeModal';
 import { RelicIcon, RelicShrineModal } from './components/RelicShrineModal';
 import { VictoryCelebration } from './components/VictoryCelebration';
 import {
+  CAMPFIRE_UPGRADES,
   DEFAULT_META_UPGRADES,
   MetaUpgrades,
   sanitizeMetaUpgrades,
@@ -103,6 +105,7 @@ const DEFAULT_PROGRESS: SavedProgress = {
   bestEndlessScore: 0,
   dailyBestTimes: {},
   emberShards: 0,
+  purchasedSkins: [],
   metaUpgrades: { ...DEFAULT_META_UPGRADES },
   keyBindings: DEFAULT_KEY_BINDINGS,
 };
@@ -155,6 +158,9 @@ function loadProgress(): SavedProgress {
         typeof parsed.emberShards === 'number' && Number.isFinite(parsed.emberShards)
           ? Math.max(0, Math.floor(parsed.emberShards))
           : 0,
+      purchasedSkins: Array.isArray(parsed.purchasedSkins)
+        ? [...new Set(parsed.purchasedSkins.filter((s): s is string => typeof s === 'string' && VALID_ARMOR_IDS.has(s)))]
+        : [],
       metaUpgrades: sanitizeMetaUpgrades(parsed.metaUpgrades),
       keyBindings: sanitizeBindings(parsed.keyBindings),
     };
@@ -282,14 +288,21 @@ export default function App() {
   const [achievements, setAchievements] = useState<AchievementState>(() => loadAchievementState());
   const achievementsRef = useRef<AchievementState>(achievements);
   achievementsRef.current = achievements;
+  const [purchasedSkins, setPurchasedSkins] = useState<string[]>(
+    () => initialProgress.current.purchasedSkins ?? [],
+  );
   const [selectedArmor, setSelectedArmor] = useState<ArmorPaletteId>(() => {
     const initialId = initialProgress.current.selectedArmor as ArmorPaletteId;
     const def = ARMOR_PALETTES.find((a) => a.id === initialId);
     const savedAch = loadAchievementState();
-    return def && isArmorUnlocked(def, savedAch.unlocked) ? initialId : 'crimson';
+    return def && isArmorUnlocked(def, savedAch.unlocked, initialProgress.current.purchasedSkins)
+      ? initialId
+      : 'crimson';
   });
   const selectedArmorRef = useRef<ArmorPaletteId>(selectedArmor);
   selectedArmorRef.current = selectedArmor;
+  const prevBossRef = useRef<{ active: boolean; name: string }>({ active: false, name: '' });
+  const [bossIntro, setBossIntro] = useState<{ bossName: string; key: number } | null>(null);
   const [toastQueue, setToastQueue] = useState<AchievementDef[]>([]);
   const [stageNewBadges, setStageNewBadges] = useState<AchievementDef[]>([]);
 
@@ -438,6 +451,7 @@ export default function App() {
           bestEndlessScore: patch.bestEndlessScore ?? bestEndlessScore,
           dailyBestTimes: patch.dailyBestTimes ?? dailyBestTimes,
           emberShards: patch.emberShards ?? emberShards,
+          purchasedSkins: patch.purchasedSkins ?? purchasedSkins,
           metaUpgrades: patch.metaUpgrades ?? metaUpgrades,
           keyBindings: patch.keyBindings ?? keyBindings,
         };
@@ -465,6 +479,7 @@ export default function App() {
       bestEndlessScore,
       dailyBestTimes,
       emberShards,
+      purchasedSkins,
       metaUpgrades,
       keyBindings,
     ],
@@ -475,6 +490,19 @@ export default function App() {
     prevHudStateRef.current = snapshot.state;
     activeRelicsRef.current = snapshot.activeRelics ?? [];
     setHud(snapshot);
+
+    // Trigger retro boss intro splash card on boss encounter start
+    const prevBoss = prevBossRef.current;
+    const isNowActive = snapshot.state === 'PLAYING' && snapshot.bossActive && snapshot.bossMaxHp > 0;
+    if (isNowActive && (!prevBoss.active || prevBoss.name !== snapshot.bossName)) {
+      setBossIntro((curr) => ({ bossName: snapshot.bossName, key: (curr?.key ?? 0) + 1 }));
+    } else if (!snapshot.bossActive || snapshot.state === 'TITLE_MENU') {
+      if (prevBoss.active) {
+        setBossIntro(null);
+      }
+    }
+    prevBossRef.current = { active: isNowActive, name: snapshot.bossName };
+
     if (snapshot.mode === 'campaign' && (snapshot.state === 'ROUND_SUMMARY' || snapshot.state === 'VICTORY')) {
       setUnlockedStage((prev) => {
         const target = Math.min(LEVELS.length - 1, snapshot.stageIndex + (snapshot.state === 'ROUND_SUMMARY' ? 1 : 0));
@@ -528,6 +556,7 @@ export default function App() {
       bestEndlessScore,
       dailyBestTimes,
       emberShards,
+      purchasedSkins,
       metaUpgrades,
       keyBindings,
     });
@@ -550,6 +579,7 @@ export default function App() {
     bestEndlessScore,
     dailyBestTimes,
     emberShards,
+    purchasedSkins,
     metaUpgrades,
     keyBindings,
     persistProgress,
@@ -559,6 +589,28 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setMetaUpgrades(metaUpgrades);
   }, [metaUpgrades]);
+
+  // Check skin collector badge whenever unlocked skins change
+  useEffect(() => {
+    const unlockedCount = ARMOR_PALETTES.filter((p) =>
+      isArmorUnlocked(p, achievements.unlocked, purchasedSkins),
+    ).length;
+    if (unlockedCount >= 3 && !achievementsRef.current.unlocked.skin_collector) {
+      const prev = achievementsRef.current;
+      const def = ACHIEVEMENT_MAP.skin_collector;
+      if (def) {
+        const nextState: AchievementState = {
+          ...prev,
+          unlocked: { ...prev.unlocked, skin_collector: new Date().toISOString() },
+        };
+        achievementsRef.current = nextState;
+        setAchievements(nextState);
+        saveAchievementState(nextState);
+        sound.playAchievement();
+        setToastQueue((q) => [...q, def]);
+      }
+    }
+  }, [purchasedSkins, achievements.unlocked]);
 
   // Listen for new custom keybinding when user is remapping a control
   useEffect(() => {
@@ -605,7 +657,15 @@ export default function App() {
     let nextFoundRelics = prev.foundRelics;
     let nextPracticeBosses = prev.practiceDefeatedBosses ?? [];
     let nextDashEvades = prev.dashEvadesCount ?? 0;
+    let nextParries = prev.parriesCount ?? 0;
+    let nextTotalShards = prev.totalShardsEarned ?? 0;
     const newlyUnlocked: AchievementDef[] = [];
+
+    const addShards = (amount: number) => {
+      if (amount <= 0) return;
+      setEmberShards((s) => s + amount);
+      nextTotalShards += amount;
+    };
 
     const tryUnlock = (id: string) => {
       if (nextUnlocked[id]) return;
@@ -632,6 +692,11 @@ export default function App() {
       case 'pogo_bounce':
         tryUnlock('pogo_master');
         break;
+      case 'projectile_parried':
+        tryUnlock('first_parry');
+        nextParries += 1;
+        if (nextParries >= 5) tryUnlock('parry_master');
+        break;
       case 'crate_broken':
         if (event.cratesInRun >= 3) tryUnlock('crate_smasher');
         break;
@@ -654,7 +719,7 @@ export default function App() {
         }
         break;
       case 'boss_defeated':
-        setEmberShards((s) => s + (event.isFinalBoss ? 50 : 35));
+        addShards(event.isFinalBoss ? 50 : 35);
         if (event.bossVariant === 'citadel') {
           tryUnlock('crown_slayer');
         }
@@ -667,7 +732,7 @@ export default function App() {
         }
         break;
       case 'boss_rush_cleared': {
-        setEmberShards((s) => s + 80);
+        addShards(80);
         tryUnlock('boss_rusher');
         const prevBest = bossRushBestRef.current;
         setLastBossRushPrevBest({ prevBest, newTime: event.totalTime });
@@ -684,7 +749,7 @@ export default function App() {
         break;
       }
       case 'endless_floor_reached':
-        setEmberShards((s) => s + 10);
+        addShards(10);
         if (event.floor >= 5) tryUnlock('tower_climber');
         setBestEndlessFloor((curr) => Math.max(curr, event.floor));
         setBestEndlessScore((curr) => Math.max(curr, event.score));
@@ -699,11 +764,11 @@ export default function App() {
         }
         break;
       case 'custom_stage_cleared':
-        setEmberShards((s) => s + 15);
+        addShards(15);
         tryUnlock('forge_clear');
         break;
       case 'daily_cleared': {
-        setEmberShards((s) => s + 45);
+        addShards(45);
         tryUnlock('daily_clear');
         if (event.damageTaken === 0) tryUnlock('daily_flawless');
         const dateKey = event.dateKey || getUtcDateKey();
@@ -745,7 +810,7 @@ export default function App() {
           (event.clearRank === 'S' ? 15 : 0) +
           (event.difficulty === 'hard' ? 15 : 0) +
           (event.newGamePlus ? 20 : 0);
-        setEmberShards((s) => s + bonusShards);
+        addShards(bonusShards);
         setCampaignShrinePicked(false);
         if (event.stageIndex + 1 >= event.stageCount) {
           setCampaignCleared(true);
@@ -791,17 +856,33 @@ export default function App() {
       }
     }
 
+    if (nextTotalShards >= 150) {
+      tryUnlock('ember_tycoon');
+    }
+
     const perfectedChanged = nextPerfected !== prev.perfectedCoinStages;
     const relicsChanged = nextFoundRelics !== prev.foundRelics;
     const practiceChanged = nextPracticeBosses !== (prev.practiceDefeatedBosses ?? []);
     const evadesChanged = nextDashEvades !== (prev.dashEvadesCount ?? 0);
-    if (newlyUnlocked.length > 0 || perfectedChanged || relicsChanged || practiceChanged || evadesChanged) {
+    const parriesChanged = nextParries !== (prev.parriesCount ?? 0);
+    const shardsChanged = nextTotalShards !== (prev.totalShardsEarned ?? 0);
+    if (
+      newlyUnlocked.length > 0 ||
+      perfectedChanged ||
+      relicsChanged ||
+      practiceChanged ||
+      evadesChanged ||
+      parriesChanged ||
+      shardsChanged
+    ) {
       const nextState: AchievementState = {
         unlocked: nextUnlocked,
         perfectedCoinStages: nextPerfected,
         foundRelics: nextFoundRelics,
         practiceDefeatedBosses: nextPracticeBosses,
         dashEvadesCount: nextDashEvades,
+        parriesCount: nextParries,
+        totalShardsEarned: nextTotalShards,
       };
       achievementsRef.current = nextState;
       setAchievements(nextState);
@@ -856,7 +937,29 @@ export default function App() {
         if (curr < cost) return curr;
         sound.unlock();
         sound.playPowerup();
-        setMetaUpgrades((prev) => ({ ...prev, [key]: prev[key] + 1 }));
+        setMetaUpgrades((prev) => {
+          const nextLv = prev[key] + 1;
+          const def = CAMPFIRE_UPGRADES.find((u) => u.key === key);
+          unlockBadge('campfire_upgrade');
+          if (def && nextLv >= def.maxLevel) {
+            unlockBadge('campfire_max');
+          }
+          return { ...prev, [key]: nextLv };
+        });
+        return curr - cost;
+      });
+    },
+    [unlockBadge],
+  );
+
+  const handleBuySkin = useCallback(
+    (id: ArmorPaletteId, cost: number) => {
+      setEmberShards((curr) => {
+        if (curr < cost) return curr;
+        sound.unlock();
+        sound.playPowerup();
+        setPurchasedSkins((prev) => (prev.includes(id) ? prev : [...prev, id]));
+        setSelectedArmor(id);
         return curr - cost;
       });
     },
@@ -1310,6 +1413,19 @@ export default function App() {
               onToggleMuteShortcut={toggleAllMuteShortcut}
               externalInputRef={touchInputRef}
             />
+
+            {/* Low-HP pulse vignette around edges when down to last heart */}
+            {hud.state === 'PLAYING' && hud.hp === 1 && (
+              <div
+                className="pointer-events-none absolute inset-0 z-10 low-hp-vignette"
+                aria-hidden="true"
+              />
+            )}
+
+            {/* Dramatic retro Boss Intro splash card */}
+            {hud.state === 'PLAYING' && bossIntro && (
+              <BossIntroCard bossName={bossIntro.bossName} showKey={bossIntro.key} />
+            )}
 
             {/* Live Achievement Unlock Toast (non-blocking) */}
             {toastQueue.length > 0 && (
@@ -2088,6 +2204,7 @@ export default function App() {
               <BadgesModal
                 state={achievements}
                 selectedArmor={selectedArmor}
+                purchasedSkins={purchasedSkins}
                 onSelectArmor={(id) => {
                   sound.unlock();
                   sound.playSelect();
@@ -2205,6 +2322,15 @@ export default function App() {
                 bestEndlessFloor={bestEndlessFloor}
                 unlockedBadges={Object.keys(achievements.unlocked).length}
                 totalBadges={ACHIEVEMENTS.length}
+                unlockedBadgeMap={achievements.unlocked}
+                selectedArmor={selectedArmor}
+                purchasedSkins={purchasedSkins}
+                onSelectArmor={(id) => {
+                  sound.unlock();
+                  sound.playSelect();
+                  setSelectedArmor(id);
+                }}
+                onBuySkin={handleBuySkin}
                 onBuyUpgrade={handleBuyUpgrade}
                 onOpenStages={() => setActiveModal('stages')}
                 onOpenPractice={() => setActiveModal('practice')}

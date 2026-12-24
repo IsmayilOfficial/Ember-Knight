@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Check,
   Compass,
   Flame,
   Hammer,
   Map,
   Shield,
+  Shirt,
   Sparkles,
   Swords,
   X,
@@ -14,8 +16,15 @@ import {
   LYRA_LORE_TIPS,
   MetaUpgrades,
 } from '../game/campfire';
+import {
+  ARMOR_PALETTES,
+  ArmorPaletteId,
+  getHeroPreviewDataUrl,
+  isArmorUnlocked,
+} from '../game/sprites';
+import { sound } from '../game/audio';
 
-type CampfireNpc = 'bram' | 'lyra' | 'cinder';
+type CampfireNpc = 'bram' | 'lyra' | 'cinder' | 'wardrobe';
 
 interface CampfireHubModalProps {
   emberShards: number;
@@ -24,6 +33,11 @@ interface CampfireHubModalProps {
   bestEndlessFloor: number;
   unlockedBadges: number;
   totalBadges: number;
+  unlockedBadgeMap: Record<string, string>;
+  selectedArmor: ArmorPaletteId;
+  purchasedSkins: string[];
+  onSelectArmor: (id: ArmorPaletteId) => void;
+  onBuySkin: (id: ArmorPaletteId, cost: number) => void;
   onBuyUpgrade: (key: keyof MetaUpgrades, cost: number) => void;
   onOpenStages: () => void;
   onOpenPractice: () => void;
@@ -32,8 +46,18 @@ interface CampfireHubModalProps {
   onClose: () => void;
 }
 
-const CampfireBackdrop: React.FC<{ activeNpc: CampfireNpc }> = ({ activeNpc }) => {
+const CampfireBackdrop: React.FC<{
+  activeNpc: CampfireNpc;
+  selectedArmor: ArmorPaletteId;
+}> = ({ activeNpc, selectedArmor }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const heroImgRef = useRef<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    const img = new Image();
+    img.src = getHeroPreviewDataUrl(selectedArmor);
+    heroImgRef.current = img;
+  }, [selectedArmor]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -187,12 +211,30 @@ const CampfireBackdrop: React.FC<{ activeNpc: CampfireNpc }> = ({ activeNpc }) =
       ctx.fillStyle = '#f4f0e8';
       ctx.fillRect(cx + 10, cy + 9, 4, 5); // scroll
 
+      // Player Knight sitting/standing by the fire wearing the equipped skin & fluttering cape
+      const skinDef = ARMOR_PALETTES.find((p) => p.id === selectedArmor) ?? ARMOR_PALETTES[0];
+      const kx = 128;
+      const ky = 54 + bob(0.7);
+      if (activeNpc === 'wardrobe') {
+        ctx.fillStyle = 'rgba(166, 140, 255, 0.3)';
+        ctx.fillRect(kx - 4, ky - 3, 22, 21);
+      }
+      // Billowing pixel cape behind the knight
+      for (let seg = 0; seg < 4; seg++) {
+        const wave = Math.round(Math.sin(t * 5.5 + seg * 0.7) * (seg >= 2 ? 1 : 0));
+        ctx.fillStyle = seg === 0 ? skinDef.swatch[2] : skinDef.swatch[0];
+        ctx.fillRect(kx - 1 - seg, ky + 7 + seg * 2 + wave, 3 + (seg === 3 ? 1 : 0), 2);
+      }
+      if (heroImgRef.current && heroImgRef.current.complete) {
+        ctx.drawImage(heroImgRef.current, kx, ky);
+      }
+
       raf = requestAnimationFrame(draw);
     };
 
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [activeNpc]);
+  }, [activeNpc, selectedArmor]);
 
   return (
     <canvas
@@ -211,6 +253,11 @@ export const CampfireHubModal: React.FC<CampfireHubModalProps> = ({
   bestEndlessFloor,
   unlockedBadges,
   totalBadges,
+  unlockedBadgeMap,
+  selectedArmor,
+  purchasedSkins,
+  onSelectArmor,
+  onBuySkin,
   onBuyUpgrade,
   onOpenStages,
   onOpenPractice,
@@ -220,6 +267,13 @@ export const CampfireHubModal: React.FC<CampfireHubModalProps> = ({
 }) => {
   const [npc, setNpc] = useState<CampfireNpc>('bram');
   const [tipIndex, setTipIndex] = useState(0);
+
+  useEffect(() => {
+    sound.startCampfireMusic();
+    return () => {
+      sound.stopCampfireMusic();
+    };
+  }, []);
 
   const visibleUpgrades = CAMPFIRE_UPGRADES.filter((u) => u.npc === npc);
 
@@ -251,10 +305,10 @@ export const CampfireHubModal: React.FC<CampfireHubModalProps> = ({
         </div>
 
         {/* Animated Pixel Campfire Scene */}
-        <CampfireBackdrop activeNpc={npc} />
+        <CampfireBackdrop activeNpc={npc} selectedArmor={selectedArmor} />
 
-        {/* NPC Switcher */}
-        <div className="grid grid-cols-3 gap-2">
+        {/* NPC & Wardrobe Switcher */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <button
             type="button"
             onClick={() => setNpc('bram')}
@@ -301,6 +355,22 @@ export const CampfireHubModal: React.FC<CampfireHubModalProps> = ({
               <span>Cinder</span>
             </div>
             <div className="mt-0.5 text-[10px] text-[#9fa9c2]">Cartographer</div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setNpc('wardrobe')}
+            className={`p-2 text-left border-2 transition-colors ${
+              npc === 'wardrobe'
+                ? 'bg-[#262040] border-[#a68cff] text-[#c7b8ff]'
+                : 'bg-[#1a2030] border-[#f3f0e6]/20 text-[#cbd2e1] hover:border-[#f3f0e6]/45'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 font-pixel text-[9px] sm:text-[10px]">
+              <Shirt className="w-3.5 h-3.5 shrink-0" />
+              <span>Wardrobe</span>
+            </div>
+            <div className="mt-0.5 text-[10px] text-[#9fa9c2]">Skins & Capes</div>
           </button>
         </div>
 
@@ -473,6 +543,90 @@ export const CampfireHubModal: React.FC<CampfireHubModalProps> = ({
                 <Hammer className="w-3.5 h-3.5" />
                 <span>Forge</span>
               </button>
+            </div>
+          </div>
+        )}
+
+        {npc === 'wardrobe' && (
+          <div className="bg-[#1a2030] border-2 border-[#a68cff]/45 p-3 flex flex-col gap-2.5">
+            <p className="text-xs text-[#f4f0e8]">
+              <span className="text-[#c7b8ff] font-semibold">Wardrobe:</span>{' '}
+              Equip a Knight armor and matching billowing cape. Each skin tints your sword smears and dash trail—unlock via Ember Shards or badges.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {ARMOR_PALETTES.map((skin) => {
+                const unlocked = isArmorUnlocked(skin, unlockedBadgeMap, purchasedSkins);
+                const equipped = selectedArmor === skin.id;
+                const canAfford = !unlocked && emberShards >= skin.shardCost;
+                return (
+                  <div
+                    key={skin.id}
+                    className="p-2.5 bg-[#141824] border flex flex-col justify-between gap-2"
+                    style={{
+                      borderColor: equipped ? '#fee761' : unlocked ? `${skin.swatch[2]}77` : 'rgba(243,240,230,0.16)',
+                    }}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <img
+                        src={getHeroPreviewDataUrl(skin.id)}
+                        alt={skin.name}
+                        className="w-10 h-11 pixelated bg-[#1e2436] border border-[#f3f0e6]/20 p-0.5 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="font-pixel text-[9px] text-[#fffdf7] truncate">
+                          {skin.name}
+                        </div>
+                        <div className="text-[10px] text-[#cbd2e1] truncate">
+                          {skin.capeName}
+                        </div>
+                        <div className="mt-1 flex items-center gap-1">
+                          {skin.swatch.map((hex) => (
+                            <span
+                              key={hex}
+                              className="w-3 h-3 border border-[#0b0e17]"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {unlocked ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectArmor(skin.id)}
+                        className={`pixel-button inline-flex items-center justify-center gap-1 py-1.5 px-2 text-[9px] border ${
+                          equipped
+                            ? 'bg-[#2a2718] border-[#fee761] text-[#fee761]'
+                            : 'bg-[#1e2436] hover:bg-[#2b344d] border-[#f3f0e6]/35 text-[#f3f0e6]'
+                        }`}
+                      >
+                        {equipped && <Check className="w-3 h-3" />}
+                        <span>{equipped ? 'Equipped' : 'Equip'}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!canAfford}
+                        onClick={() => onBuySkin(skin.id, skin.shardCost)}
+                        className={`pixel-button py-1.5 px-2 text-[9px] border ${
+                          canAfford
+                            ? 'bg-[#6b4fd1] hover:bg-[#7d62e3] border-[#fffdf7] text-[#fffdf7]'
+                            : 'bg-[#1e2436] border-[#f3f0e6]/15 text-[#6e7994] cursor-not-allowed'
+                        }`}
+                        title={skin.unlockHint}
+                      >
+                        Unlock · {skin.shardCost} Shards
+                      </button>
+                    )}
+                    {!unlocked && (
+                      <div className="text-[9px] text-[#9fa9c2] truncate" title={skin.unlockHint}>
+                        {skin.unlockHint}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

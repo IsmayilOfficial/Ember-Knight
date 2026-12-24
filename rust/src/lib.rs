@@ -105,6 +105,7 @@ pub extern "C" fn engine_set_armor(id: u8) {
             2 => ArmorPaletteId::Emerald,
             3 => ArmorPaletteId::Solar,
             4 => ArmorPaletteId::Obsidian,
+            5 => ArmorPaletteId::Astral,
             _ => ArmorPaletteId::Crimson,
         };
         e.set_armor(armor);

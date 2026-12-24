@@ -30,6 +30,8 @@ export interface AchievementState {
   foundRelics: number[]; // stage indices where hidden relic discovered
   practiceDefeatedBosses?: number[]; // boss indices beaten in Practice Arena
   dashEvadesCount?: number; // career dash evades
+  parriesCount?: number; // career projectile parries
+  totalShardsEarned?: number; // lifetime Ember Shards earned
 }
 
 export const ACHIEVEMENTS_STORAGE_KEY = 'ember_knight_achievements_v1';
@@ -287,6 +289,60 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     accent: '#64e3ff',
     icon: 'bolt',
   },
+  {
+    id: 'first_parry',
+    title: 'Blade Deflector',
+    description: 'Parry an incoming enemy projectile with your sword.',
+    category: 'combat',
+    points: 200,
+    accent: '#64e3ff',
+    icon: 'shield',
+  },
+  {
+    id: 'parry_master',
+    title: 'Mirror Edge',
+    description: 'Parry 5 enemy projectiles across your career.',
+    category: 'mastery',
+    points: 400,
+    accent: '#d6faff',
+    icon: 'flawless',
+  },
+  {
+    id: 'campfire_upgrade',
+    title: 'Kindled Steel',
+    description: 'Forge your first permanent upgrade at the Campfire Hub.',
+    category: 'collection',
+    points: 200,
+    accent: '#ff9f40',
+    icon: 'flame',
+  },
+  {
+    id: 'campfire_max',
+    title: 'Hearth Forged',
+    description: 'Reach max rank on any Campfire Hub upgrade.',
+    category: 'mastery',
+    points: 450,
+    accent: '#fee761',
+    icon: 'crown',
+  },
+  {
+    id: 'skin_collector',
+    title: 'Ashen Wardrobe',
+    description: 'Unlock 3 different Knight skins and capes.',
+    category: 'collection',
+    points: 300,
+    accent: '#a68cff',
+    icon: 'star',
+  },
+  {
+    id: 'ember_tycoon',
+    title: 'Shard Collector',
+    description: 'Earn 150 lifetime Ember Shards across your runs.',
+    category: 'mastery',
+    points: 350,
+    accent: '#ff9f40',
+    icon: 'vault',
+  },
 ];
 
 export const TOTAL_ACHIEVEMENT_POINTS = ACHIEVEMENTS.reduce((sum, a) => sum + a.points, 0);
@@ -301,6 +357,8 @@ export const EMPTY_ACHIEVEMENT_STATE: AchievementState = {
   foundRelics: [],
   practiceDefeatedBosses: [],
   dashEvadesCount: 0,
+  parriesCount: 0,
+  totalShardsEarned: 0,
 };
 
 export function loadAchievementState(): AchievementState {
@@ -313,6 +371,8 @@ export function loadAchievementState(): AchievementState {
         foundRelics: [],
         practiceDefeatedBosses: [],
         dashEvadesCount: 0,
+        parriesCount: 0,
+        totalShardsEarned: 0,
       };
     }
     const parsed = JSON.parse(raw) as Partial<AchievementState>;
@@ -337,7 +397,23 @@ export function loadAchievementState(): AchievementState {
       typeof parsed.dashEvadesCount === 'number' && Number.isFinite(parsed.dashEvadesCount)
         ? Math.max(0, Math.floor(parsed.dashEvadesCount))
         : 0;
-    return { unlocked, perfectedCoinStages, foundRelics, practiceDefeatedBosses, dashEvadesCount };
+    const parriesCount =
+      typeof parsed.parriesCount === 'number' && Number.isFinite(parsed.parriesCount)
+        ? Math.max(0, Math.floor(parsed.parriesCount))
+        : 0;
+    const totalShardsEarned =
+      typeof parsed.totalShardsEarned === 'number' && Number.isFinite(parsed.totalShardsEarned)
+        ? Math.max(0, Math.floor(parsed.totalShardsEarned))
+        : 0;
+    return {
+      unlocked,
+      perfectedCoinStages,
+      foundRelics,
+      practiceDefeatedBosses,
+      dashEvadesCount,
+      parriesCount,
+      totalShardsEarned,
+    };
   } catch {
     return {
       unlocked: {},
@@ -345,6 +421,8 @@ export function loadAchievementState(): AchievementState {
       foundRelics: [],
       practiceDefeatedBosses: [],
       dashEvadesCount: 0,
+      parriesCount: 0,
+      totalShardsEarned: 0,
     };
   }
 }

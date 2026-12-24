@@ -2177,7 +2177,7 @@ impl GameEngine {
         if parried_any {
             self.hitstop_timer = self.hitstop_timer.max(0.055);
             self.shake(0.09, 1.8);
-            self.push_sfx("pogo");
+            self.push_sfx("parry");
             self.push_event(r#"{"e":"ms","type":"projectile_parried"}"#.to_string());
         }
 
@@ -4361,6 +4361,10 @@ impl GameEngine {
                     let dust_a = (((self.weather_gust - 0.4) * 0.09) * 255.0) as u8;
                     self.fb.fill_rect_alpha(0, VIEW_HEIGHT as i32 - 70, VIEW_WIDTH as i32, 70, Color::hex(0xffe3a3), dust_a);
                 }
+                WeatherKind::Rain => {
+                    let mist_a = 16;
+                    self.fb.fill_rect_alpha(0, VIEW_HEIGHT as i32 - 36, VIEW_WIDTH as i32, 36, Color::hex(0x4b5575), mist_a);
+                }
                 _ => {}
             }
         }
@@ -4410,22 +4414,37 @@ impl GameEngine {
                     }
                 }
                 WeatherKind::Rain => {
-                    let c = if layer == 0 { Color::hex(0x8f7d91) } else { Color::hex(0xd6c4d1) };
-                    self.fb.fill_rect_alpha(px, py, 1, if pt.size == 2 { 4 } else { 3 }, c, if layer == 0 { 128 } else { 184 });
+                    let c = if layer == 0 { Color::hex(0x9fb2d9) } else { Color::hex(0xdde6ff) };
+                    let a = if layer == 0 { 120 } else { 180 };
+                    if pt.size == 2 {
+                        self.fb.fill_rect_alpha(px, py, 1, 2, c, a);
+                        self.fb.fill_rect_alpha(px - 1, py + 2, 1, 2, c, a);
+                    } else {
+                        self.fb.fill_rect_alpha(px, py, 1, 3, c, a);
+                    }
                 }
                 WeatherKind::Dust => {
                     let c = if pt.variant == 0 { Color::hex(0xffecc7) } else { Color::hex(0xf7c56a) };
-                    self.fb.fill_rect_alpha(px, py, if pt.size == 2 { 3 } else { 2 }, 1, c, if layer == 0 { 107 } else { 174 });
+                    let len = if self.weather_gust > 0.35 && pt.size == 2 { 5 } else if pt.size == 2 { 3 } else { 2 };
+                    self.fb.fill_rect_alpha(px, py, len, 1, c, if layer == 0 { 107 } else { 174 });
                 }
                 WeatherKind::Pollen => {
                     let twinkle = 0.45 + ((self.time * 4.0 + pt.phase).sin() * 0.5 + 0.5) * 0.45;
-                    let c = match pt.variant {
-                        0 => Color::hex(0xfee761),
-                        1 => Color::hex(0xfff5b8),
-                        _ => Color::hex(0xa7f070),
-                    };
                     let a = ((if layer == 0 { twinkle * 0.65 } else { twinkle }) * 255.0) as u8;
-                    self.fb.fill_rect_alpha(px, py, 1, 1, c, a);
+                    if pt.variant == 2 {
+                        // Gently tumbling green meadow leaf speck
+                        let tilt = if (self.time * 3.0 + pt.phase).sin() > 0.0 { 1 } else { 0 };
+                        self.fb.fill_rect_alpha(px, py, 2, 1, Color::hex(0x7ee072), a.max(120));
+                        self.fb.fill_rect_alpha(px + tilt, py + 1, 1, 1, Color::hex(0x38b764), a.max(100));
+                    } else if pt.variant == 0 {
+                        // Soft glowing golden firefly mote
+                        if twinkle > 0.65 {
+                            self.fb.fill_rect_alpha(px - 1, py - 1, 3, 3, Color::hex(0xfee761), 58);
+                        }
+                        self.fb.fill_rect_alpha(px, py, 1, 1, Color::hex(0xfff6bd), a);
+                    } else {
+                        self.fb.fill_rect_alpha(px, py, 1, 1, Color::hex(0xfff5b8), a);
+                    }
                 }
             }
         }
@@ -4537,6 +4556,51 @@ impl GameEngine {
         let py = self.player.y;
         let facing = self.player.facing;
 
+        let (cape_main, cape_dark, cape_hi, slash_outer, slash_core) = match self.armor_id {
+            ArmorPaletteId::Crimson => (
+                Color::hex(0xd9483b),
+                Color::hex(0x9e2835),
+                Color::hex(0xff9f40),
+                Color::hex(0xff9f40),
+                Color::hex(0xfee761),
+            ),
+            ArmorPaletteId::Azure => (
+                Color::hex(0x3478e6),
+                Color::hex(0x1e469e),
+                Color::hex(0x64e3ff),
+                Color::hex(0x3acbe8),
+                Color::hex(0xd6faff),
+            ),
+            ArmorPaletteId::Emerald => (
+                Color::hex(0x2fa85b),
+                Color::hex(0x1b6b3e),
+                Color::hex(0xa7f070),
+                Color::hex(0x7ee072),
+                Color::hex(0xecffbf),
+            ),
+            ArmorPaletteId::Solar => (
+                Color::hex(0xe0523d),
+                Color::hex(0x9e2835),
+                Color::hex(0xfee761),
+                Color::hex(0xffca3a),
+                Color::hex(0xfff9d6),
+            ),
+            ArmorPaletteId::Obsidian => (
+                Color::hex(0xff5e3a),
+                Color::hex(0x821822),
+                Color::hex(0xffca3a),
+                Color::hex(0xff5e3a),
+                Color::hex(0xffdf85),
+            ),
+            ArmorPaletteId::Astral => (
+                Color::hex(0x8e6bff),
+                Color::hex(0x4b2fb8),
+                Color::hex(0x64e3ff),
+                Color::hex(0xa68cff),
+                Color::hex(0xfff6bd),
+            ),
+        };
+
         if self.player.dash_timer > 0.0 {
             draw_sprite(
                 &mut self.fb,
@@ -4547,8 +4611,8 @@ impl GameEngine {
                 115,
                 Some(self.armor_id),
             );
-            self.fb.fill_rect_alpha((px - facing * 8.0).round() as i32, (py + 3.0).round() as i32, 8, 2, Color::hex(0x64e3ff), 115);
-            self.fb.fill_rect_alpha((px - facing * 10.0).round() as i32, (py + 8.0).round() as i32, 10, 2, Color::hex(0x64e3ff), 115);
+            self.fb.fill_rect_alpha((px - facing * 8.0).round() as i32, (py + 3.0).round() as i32, 8, 2, cape_hi, 125);
+            self.fb.fill_rect_alpha((px - facing * 10.0).round() as i32, (py + 8.0).round() as i32, 10, 2, cape_main, 125);
         }
 
         let sprite = if self.player.attack_timer > 0.0 {
@@ -4576,6 +4640,31 @@ impl GameEngine {
         } else {
             facing < 0.0
         };
+
+        // Dynamic billowing pixel cape rendered behind the knight
+        {
+            let dir_back = if draw_flip { 1.0 } else { -1.0 };
+            let speed_stretch = (self.player.vx.abs() / 95.0).clamp(0.0, 1.0);
+            let air_lift = (-self.player.vy / 190.0).clamp(-1.0, 1.0);
+            let sway = (self.time * (7.0 + speed_stretch * 10.0)).sin();
+            let anchor_x = px + if draw_flip { 7.5 } else { 2.5 };
+            let anchor_y = py + 6.0;
+            for seg in 0..4 {
+                let sf = seg as f32;
+                let cx = (anchor_x + dir_back * (1.2 + sf * (1.1 + speed_stretch * 1.15))).round() as i32;
+                let wave_y = (sway * (0.45 + sf * 0.45)).round() as i32;
+                let cy = (anchor_y + sf * (1.55 - air_lift * 0.55) + if seg >= 2 { wave_y as f32 } else { 0.0 }).round() as i32;
+                let w = if seg == 0 { 2 } else if seg == 3 { 4 } else { 3 };
+                let col = if seg == 0 {
+                    cape_hi
+                } else if seg == 3 {
+                    cape_dark
+                } else {
+                    cape_main
+                };
+                self.fb.fill_rect(cx - if draw_flip { 0 } else { w - 2 }, cy, w, 2, col);
+            }
+        }
 
         draw_sprite(
             &mut self.fb,
@@ -4610,22 +4699,19 @@ impl GameEngine {
             let ty = tr.y.round() as i32;
             let tw = tr.w as i32;
             if tr.kind == 1 {
-                self.fb.fill_rect_alpha(tx + 1, ty + 2, tw - 2, 3, Color::hex(0xff9f40), a);
-                self.fb.fill_rect_alpha(tx + 4, ty + 5, tw - 8, 6, Color::hex(0xfee761), (a * 3) / 4);
+                self.fb.fill_rect_alpha(tx + 1, ty + 2, tw - 2, 3, slash_outer, a);
+                self.fb.fill_rect_alpha(tx + 4, ty + 5, tw - 8, 6, slash_core, (a * 3) / 4);
             } else if tr.kind == 2 {
                 self.fb.fill_rect_alpha(tx + if tr.facing > 0.0 { 0 } else { 4 }, ty + 2, tw - 4, 15, Color::hex(0x64e3ff), a);
-                self.fb.fill_rect_alpha(tx + if tr.facing > 0.0 { 2 } else { 2 }, ty + 5, tw - 6, 9, Color::hex(0xfffdf7), (a * 2) / 3);
+                self.fb.fill_rect_alpha(tx + 2, ty + 5, tw - 6, 9, Color::hex(0xfffdf7), (a * 2) / 3);
+            } else if tr.facing > 0.0 {
+                self.fb.fill_rect_alpha(tx + 1, ty, 13, 3, slash_outer, a);
+                self.fb.fill_rect_alpha(tx + 7, ty + 2, 11, 11, slash_core, (a * 3) / 4);
+                self.fb.fill_rect_alpha(tx + 2, ty + 12, 13, 3, slash_outer, a);
             } else {
-                let sweep_c = Color::hex(0xffb454);
-                if tr.facing > 0.0 {
-                    self.fb.fill_rect_alpha(tx + 1, ty, 13, 3, sweep_c, a);
-                    self.fb.fill_rect_alpha(tx + 7, ty + 2, 11, 11, Color::hex(0xfee761), (a * 3) / 4);
-                    self.fb.fill_rect_alpha(tx + 2, ty + 12, 13, 3, sweep_c, a);
-                } else {
-                    self.fb.fill_rect_alpha(tx + tw - 14, ty, 13, 3, sweep_c, a);
-                    self.fb.fill_rect_alpha(tx + tw - 18, ty + 2, 11, 11, Color::hex(0xfee761), (a * 3) / 4);
-                    self.fb.fill_rect_alpha(tx + tw - 15, ty + 12, 13, 3, sweep_c, a);
-                }
+                self.fb.fill_rect_alpha(tx + tw - 14, ty, 13, 3, slash_outer, a);
+                self.fb.fill_rect_alpha(tx + tw - 18, ty + 2, 11, 11, slash_core, (a * 3) / 4);
+                self.fb.fill_rect_alpha(tx + tw - 15, ty + 12, 13, 3, slash_outer, a);
             }
         }
 
@@ -4636,11 +4722,11 @@ impl GameEngine {
             let sw = sw_f as i32;
             if self.player.down_slash_timer > 0.0 {
                 let progress = 1.0 - self.player.down_slash_timer / 0.17;
-                let c = if progress < 0.5 { Color::hex(0xfff9d6) } else { Color::hex(0xfee761) };
-                self.fb.fill_rect_alpha(sx, sy + 2, sw, 4, Color::hex(0xff9f40), 150);
+                let c = if progress < 0.5 { Color::hex(0xfff9d6) } else { slash_core };
+                self.fb.fill_rect_alpha(sx, sy + 2, sw, 4, slash_outer, 150);
                 self.fb.fill_rect(sx + 2, sy + 4, sw - 4, 3, c);
                 self.fb.fill_rect(sx + 4, sy + 7, sw - 8, 5, c);
-                self.fb.fill_rect(sx + 6, sy + 2, sw - 12, 3, Color::hex(0xf79617));
+                self.fb.fill_rect(sx + 6, sy + 2, sw - 12, 3, slash_outer);
                 self.fb.fill_rect(sx + 5, sy + 11, sw - 10, 1, Color::hex(0xfffdf7));
             } else if self.player.dash_strike_timer > 0.0 {
                 self.fb.fill_rect_alpha(sx + if facing > 0.0 { 0 } else { 4 }, sy + 1, sw - 4, 17, Color::hex(0x2ce8f5), 145);
@@ -4650,22 +4736,22 @@ impl GameEngine {
             } else {
                 let _ = sh_f;
                 let progress = 1.0 - self.player.attack_timer / 0.16;
-                let c = if progress < 0.5 { Color::hex(0xfff9d6) } else { Color::hex(0xfee761) };
+                let c = if progress < 0.5 { Color::hex(0xfff9d6) } else { slash_core };
                 let smear_a = ((1.0 - progress) * 165.0) as u8;
                 if facing > 0.0 {
-                    self.fb.fill_rect_alpha(sx + 3, sy, 12, 15, Color::hex(0xff9f40), smear_a);
+                    self.fb.fill_rect_alpha(sx + 3, sy, 12, 15, slash_outer, smear_a);
                     self.fb.fill_rect(sx + 6, sy + 1, 11, 2, c);
                     self.fb.fill_rect(sx + 12, sy + 3, 8, 9, c);
                     self.fb.fill_rect(sx + 19, sy + 4, 2, 7, Color::hex(0xffffff));
                     self.fb.fill_rect(sx + 7, sy + 12, 11, 2, c);
-                    self.fb.fill_rect(sx + 10, sy + 4, 4, 7, Color::hex(0xf79617));
+                    self.fb.fill_rect(sx + 10, sy + 4, 4, 7, slash_outer);
                 } else {
-                    self.fb.fill_rect_alpha(sx + 7, sy, 12, 15, Color::hex(0xff9f40), smear_a);
+                    self.fb.fill_rect_alpha(sx + 7, sy, 12, 15, slash_outer, smear_a);
                     self.fb.fill_rect(sx + 5, sy + 1, 11, 2, c);
                     self.fb.fill_rect(sx + 2, sy + 3, 8, 9, c);
                     self.fb.fill_rect(sx + 1, sy + 4, 2, 7, Color::hex(0xffffff));
                     self.fb.fill_rect(sx + 4, sy + 12, 11, 2, c);
-                    self.fb.fill_rect(sx + 8, sy + 4, 4, 7, Color::hex(0xf79617));
+                    self.fb.fill_rect(sx + 8, sy + 4, 4, 7, slash_outer);
                 }
             }
         }

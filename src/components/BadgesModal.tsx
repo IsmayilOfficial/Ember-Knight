@@ -20,6 +20,7 @@ type FilterMode = 'all' | 'unlocked' | 'locked' | AchievementCategory;
 interface BadgesModalProps {
   state: AchievementState;
   selectedArmor: ArmorPaletteId;
+  purchasedSkins?: string[];
   onSelectArmor: (armorId: ArmorPaletteId) => void;
   onClose: () => void;
   onReset: () => void;
@@ -45,6 +46,7 @@ const CATEGORY_LABELS: Record<AchievementCategory, string> = {
 export const BadgesModal: React.FC<BadgesModalProps> = ({
   state,
   selectedArmor,
+  purchasedSkins,
   onSelectArmor,
   onClose,
   onReset,
@@ -112,12 +114,12 @@ export const BadgesModal: React.FC<BadgesModalProps> = ({
         <div className="flex items-center justify-between text-[10px] font-pixel text-[#9fa9c2] mb-1.5">
           <span>Knight Armor</span>
           <span className="font-sans text-[11px] font-normal text-[#cbd2e1]">
-            {ARMOR_PALETTES.find((a) => a.id === selectedArmor)?.name ?? 'Crimson Knight'}
+            {ARMOR_PALETTES.find((a) => a.id === selectedArmor)?.name ?? 'Ember Knight'}
           </span>
         </div>
-        <div className="grid grid-cols-5 gap-1.5">
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
           {ARMOR_PALETTES.map((armor) => {
-            const unlocked = isArmorUnlocked(armor, state.unlocked);
+            const unlocked = isArmorUnlocked(armor, state.unlocked, purchasedSkins);
             const active = selectedArmor === armor.id;
             return (
               <button

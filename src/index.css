@@ -211,6 +211,53 @@
   animation: hud-coin-icon-hop 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes low-hp-vignette-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.78;
+  }
+}
+
+@keyframes boss-intro-slide {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scaleX(0.86);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(0) scaleX(1.02);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(0) scaleX(1);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(0) scaleX(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(6px) scaleX(1.03);
+  }
+}
+
+.low-hp-vignette {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(224, 59, 68, 0) 52%,
+    rgba(196, 32, 43, 0.28) 82%,
+    rgba(148, 16, 28, 0.56) 100%
+  );
+  animation: low-hp-vignette-pulse 1150ms ease-in-out infinite;
+}
+
+.boss-intro-anim {
+  animation: boss-intro-slide 2200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 .hud-pop-combo {
   animation: hud-combo-pop 280ms cubic-bezier(0.18, 1.35, 0.32, 1) both;
   transform-origin: top right;
@@ -227,7 +274,9 @@
   .hud-low-hp-pulse,
   .hud-pop-coin,
   .hud-pop-coin-icon,
-  .hud-pop-combo {
+  .hud-pop-combo,
+  .low-hp-vignette,
+  .boss-intro-anim {
     animation: none;
   }
 }

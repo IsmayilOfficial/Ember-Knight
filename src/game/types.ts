@@ -371,6 +371,7 @@ export interface SavedProgress {
   bestEndlessScore: number;
   dailyBestTimes?: Record<string, number>;
   emberShards?: number;
+  purchasedSkins?: string[];
   metaUpgrades?: {
     vitality: number;
     emberFlask: number;

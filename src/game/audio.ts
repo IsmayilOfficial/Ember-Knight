@@ -162,6 +162,30 @@ const STAGE_TRACKS: StageTrack[] = [
       'A2', 'E3', 'A2', 'E2', 'A2', 'R', 'R', 'R',
     ],
   },
+  // Track 6: Cozy Campfire Hearth Theme — gentle dusk arpeggio
+  {
+    bpm: 92,
+    lead: [
+      'E4', 'R', 'G4', 'R', 'B4', 'R', 'A4', 'G4',
+      'E4', 'R', 'D4', 'R', 'E4', 'R', 'R', 'R',
+      'C4', 'R', 'E4', 'R', 'G4', 'R', 'F4', 'E4',
+      'D4', 'R', 'G4', 'R', 'F4', 'R', 'E4', 'R',
+      'A4', 'R', 'G4', 'R', 'E4', 'R', 'D4', 'C4',
+      'D4', 'R', 'E4', 'R', 'G4', 'R', 'R', 'R',
+      'F4', 'R', 'E4', 'R', 'D4', 'R', 'C4', 'R',
+      'D4', 'R', 'B3', 'R', 'C4', 'R', 'R', 'R',
+    ],
+    bass: [
+      'C3', 'R', 'R', 'R', 'G2', 'R', 'R', 'R',
+      'A2', 'R', 'R', 'R', 'E2', 'R', 'R', 'R',
+      'F2', 'R', 'R', 'R', 'C3', 'R', 'R', 'R',
+      'G2', 'R', 'R', 'R', 'D3', 'R', 'R', 'R',
+      'A2', 'R', 'R', 'R', 'E2', 'R', 'R', 'R',
+      'F2', 'R', 'R', 'R', 'C3', 'R', 'G2', 'R',
+      'D3', 'R', 'R', 'R', 'A2', 'R', 'R', 'R',
+      'G2', 'R', 'R', 'R', 'C3', 'R', 'R', 'R',
+    ],
+  },
 ];
 
 import type { BossVariant } from './types';
@@ -179,6 +203,7 @@ export class RetroAudioEngine {
   private musicStep = 0;
   private currentTrack = 0;
   private musicPlaying = false;
+  private savedTrackBeforeCampfire: { track: number; playing: boolean } | null = null;
 
   public unlock(): void {
     if (!this.ctx) {
@@ -263,6 +288,27 @@ export class RetroAudioEngine {
     }
   }
 
+  public startCampfireMusic(): void {
+    this.unlock();
+    if (!this.savedTrackBeforeCampfire) {
+      this.savedTrackBeforeCampfire = { track: this.currentTrack, playing: this.musicPlaying };
+    }
+    this.startMusic(6);
+  }
+
+  public stopCampfireMusic(): void {
+    const prev = this.savedTrackBeforeCampfire;
+    this.savedTrackBeforeCampfire = null;
+    if (prev && prev.playing) {
+      this.startMusic(prev.track);
+    } else if (prev) {
+      this.currentTrack = prev.track;
+      this.stopMusic();
+    } else if (this.currentTrack === 6) {
+      this.stopMusic();
+    }
+  }
+
   private startMusicLoop(): void {
     this.stopMusicLoop();
     const track = STAGE_TRACKS[this.currentTrack];
@@ -277,23 +323,42 @@ export class RetroAudioEngine {
       const bassNote = track.bass[idx];
       const dur = stepMs / 1000 * 0.85;
 
-      if (leadNote !== 'R') {
-        const freq = NOTE_FREQS[leadNote];
-        if (freq) {
-          this.playTone(freq, freq, dur, 'square', 0.032, now, 'music');
+      if (this.currentTrack === 6) {
+        // Gentle warm lute/hearth voice + soft ember crackle
+        if (leadNote !== 'R') {
+          const freq = NOTE_FREQS[leadNote];
+          if (freq) {
+            this.playTone(freq, freq, dur * 1.45, 'triangle', 0.055, now, 'music');
+          }
         }
-      }
-      if (bassNote !== 'R') {
-        const freq = NOTE_FREQS[bassNote];
-        if (freq) {
-          this.playTone(freq, freq, dur * 0.95, 'triangle', 0.065, now, 'music');
+        if (bassNote !== 'R') {
+          const freq = NOTE_FREQS[bassNote];
+          if (freq) {
+            this.playTone(freq, freq, dur * 2.2, 'sine', 0.06, now, 'music');
+          }
         }
-      }
-      // Subtle 8-bit hi-hat tick on off-beats
-      if (idx % 2 === 1) {
-        this.playNoise(0.025, 0.015, 3800, now, 'music');
-      } else if (idx % 4 === 0) {
-        this.playTone(115, 48, 0.06, 'triangle', 0.055, now, 'music');
+        if (Math.random() < 0.24) {
+          this.playNoise(0.018 + Math.random() * 0.014, 0.014, 2400 + Math.random() * 1400, now, 'music');
+        }
+      } else {
+        if (leadNote !== 'R') {
+          const freq = NOTE_FREQS[leadNote];
+          if (freq) {
+            this.playTone(freq, freq, dur, 'square', 0.032, now, 'music');
+          }
+        }
+        if (bassNote !== 'R') {
+          const freq = NOTE_FREQS[bassNote];
+          if (freq) {
+            this.playTone(freq, freq, dur * 0.95, 'triangle', 0.065, now, 'music');
+          }
+        }
+        // Subtle 8-bit hi-hat tick on off-beats
+        if (idx % 2 === 1) {
+          this.playNoise(0.025, 0.015, 3800, now, 'music');
+        } else if (idx % 4 === 0) {
+          this.playTone(115, 48, 0.06, 'triangle', 0.055, now, 'music');
+        }
       }
       this.musicStep += 1;
     }, stepMs);
@@ -592,6 +657,14 @@ export class RetroAudioEngine {
     const now = this.ctx.currentTime;
     this.playTone(390, 920, 0.11, 'triangle', 0.085, now);
     this.playTone(580, 1180, 0.09, 'square', 0.05, now + 0.02);
+  }
+
+  public playParry(): void {
+    if (this.sfxMuted || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.playNoise(0.045, 0.08, 3600, now);
+    this.playTone(1174.66, 1567.98, 0.09, 'square', 0.065, now);
+    this.playTone(1567.98, 2093.0, 0.14, 'triangle', 0.075, now + 0.045);
   }
 
   public playDashStrike(): void {

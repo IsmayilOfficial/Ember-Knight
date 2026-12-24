@@ -67,6 +67,7 @@ const ARMOR_TO_ID: Record<ArmorPaletteId, number> = {
   emerald: 2,
   solar: 3,
   obsidian: 4,
+  astral: 5,
 };
 
 const FIXED_DT = 1 / 60;
@@ -445,6 +446,9 @@ export class GameEngine {
         break;
       case 'pogo':
         sound.playPogo();
+        break;
+      case 'parry':
+        sound.playParry();
         break;
       case 'fireball':
         sound.playFireball();

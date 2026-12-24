@@ -80,6 +80,15 @@ fn armor_override(armor: ArmorPaletteId, ch: u8) -> Option<Color> {
             b'A' => Some(Color::hex(0x2e2942)),
             _ => None,
         },
+        ArmorPaletteId::Astral => match ch {
+            b'r' => Some(Color::hex(0x8e6bff)),
+            b'R' => Some(Color::hex(0x4b2fb8)),
+            b'o' => Some(Color::hex(0x64e3ff)),
+            b'y' => Some(Color::hex(0xfff6bd)),
+            b'a' => Some(Color::hex(0xd8d0ff)),
+            b'A' => Some(Color::hex(0x6c5ba6)),
+            _ => None,
+        },
     }
 }
 
