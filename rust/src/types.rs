@@ -48,6 +48,7 @@ pub enum GameMode {
     Endless = 2,
     Custom = 3,
     Practice = 4,
+    Daily = 5,
 }
 
 impl GameMode {
@@ -58,6 +59,7 @@ impl GameMode {
             GameMode::Endless => "endless",
             GameMode::Custom => "custom",
             GameMode::Practice => "practice",
+            GameMode::Daily => "daily",
         }
     }
 }

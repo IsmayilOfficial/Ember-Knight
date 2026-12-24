@@ -31,6 +31,7 @@ interface EmberWasmExports extends WebAssembly.Exports {
   engine_start_boss_rush: () => void;
   engine_start_endless: () => void;
   engine_start_practice: (bossIndex: number, fullPower: number) => void;
+  engine_start_daily: (dateYyyymmdd: number) => void;
   engine_scratch_ptr: () => number;
   engine_scratch_len: () => number;
   engine_load_custom_level: (len: number) => number;
@@ -253,6 +254,10 @@ export class GameEngine {
     const idx = Math.max(0, Math.min(4, Math.floor(bossIndex)));
     const fp = fullPower ? 1 : 0;
     this.withWasm((w) => w.engine_start_practice(idx, fp), true);
+  }
+
+  public startDaily(dateYyyymmdd: number): void {
+    this.withWasm((w) => w.engine_start_daily(dateYyyymmdd >>> 0), true);
   }
 
   public startCustomLevel(payload: string): boolean {

@@ -140,6 +140,60 @@
         }
       },
       "required": ["uid", "displayName", "armorId", "difficulty", "score", "floor", "updatedAt"]
+    },
+    "DailyScore": {
+      "title": "DailyScore",
+      "description": "A player's best time for a specific UTC Daily Challenge seed.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated Firebase UID of the knight."
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "UTC date key in YYYY-MM-DD format."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9 _\\-\\.]+$",
+          "description": "Public knight display name (no PII)."
+        },
+        "armorId": {
+          "type": "string",
+          "enum": ["crimson", "azure", "emerald", "solar", "obsidian"],
+          "maxLength": 16,
+          "description": "Equipped knight armor palette ID."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["normal", "hard"],
+          "maxLength": 8,
+          "description": "Challenge difficulty mode."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Daily Challenge total score."
+        },
+        "timeSec": {
+          "type": "number",
+          "description": "Daily Challenge clear time in seconds."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the record update."
+        }
+      },
+      "required": ["uid", "dateKey", "displayName", "armorId", "difficulty", "score", "timeSec", "updatedAt"]
     }
   },
   "firestore": {
@@ -154,6 +208,10 @@
     "/endless_scores/{playerId}": {
       "schema": { "$ref": "#/entities/EndlessScore" },
       "description": "Global Endless Tower depth leaderboard keyed by player UID."
+    },
+    "/daily_scores/{entryId}": {
+      "schema": { "$ref": "#/entities/DailyScore" },
+      "description": "Daily Challenge leaderboard keyed by YYYY-MM-DD_uid."
     }
   }
 }

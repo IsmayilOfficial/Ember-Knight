@@ -1,5 +1,5 @@
 use crate::framebuffer::Framebuffer;
-use crate::levels::{boss_rush_level, campaign_level, generate_endless_floor, theme as level_theme, BOSS_RUSH_COUNT, CAMPAIGN_COUNT};
+use crate::levels::{boss_rush_level, campaign_level, generate_daily_level, generate_endless_floor, theme as level_theme, BOSS_RUSH_COUNT, CAMPAIGN_COUNT};
 use crate::rng::Rng;
 use crate::sprites::{draw_boss_sprite, draw_sprite};
 use crate::types::*;
@@ -107,6 +107,7 @@ pub struct GameEngine {
     custom_level: Option<LevelDef>,
     practice_boss_index: usize,
     practice_full_power: bool,
+    daily_date_yyyymmdd: u32,
 }
 
 impl GameEngine {
@@ -225,6 +226,7 @@ impl GameEngine {
             custom_level: None,
             practice_boss_index: 0,
             practice_full_power: false,
+            daily_date_yyyymmdd: 20261224,
         };
         engine.init_backdrop_props();
         engine.load_stage(0, true);
@@ -441,6 +443,24 @@ impl GameEngine {
         self.emit_hud();
     }
 
+    pub fn start_daily(&mut self, date_yyyymmdd: u32) {
+        self.push_sfx("unlock");
+        self.push_sfx("select");
+        self.mode = GameMode::Daily;
+        self.daily_date_yyyymmdd = date_yyyymmdd;
+        self.endless_floor = 1;
+        self.boss_rush_round = 0;
+        self.score = 0;
+        self.total_time = 0.0;
+        self.best_combo = 0;
+        self.crates_broken_in_run = 0;
+        self.stage_index = 0;
+        self.load_level_def(generate_daily_level(date_yyyymmdd, date_yyyymmdd), false, None);
+        self.state = GameState::Playing;
+        self.push_music_start(self.level.theme.music_index);
+        self.emit_hud();
+    }
+
     pub fn load_custom_level_bytes(&mut self, len: usize) -> bool {
         let clamped = len.min(self.scratch_buf.len());
         let text = match core::str::from_utf8(&self.scratch_buf[..clamped]) {
@@ -468,10 +488,31 @@ impl GameEngine {
             .clamp(15.0, 300.0);
 
         let mut grid: Vec<Vec<u8>> = Vec::new();
+        let mut moving_platforms: Vec<MovingPlatformDef> = Vec::new();
         let mut max_w = 0usize;
         for raw_row in lines {
+            if let Some(mp_str) = raw_row.strip_prefix("MP:") {
+                let parts: Vec<&str> = mp_str.split(',').collect();
+                if parts.len() >= 6 && moving_platforms.len() < 12 {
+                    let tx = parts[0].trim().parse::<i32>().unwrap_or(0).clamp(0, 94);
+                    let ty = parts[1].trim().parse::<i32>().unwrap_or(6).clamp(1, 10);
+                    let end_tx = parts[2].trim().parse::<i32>().unwrap_or(tx).clamp(0, 94);
+                    let end_ty = parts[3].trim().parse::<i32>().unwrap_or(ty).clamp(1, 10);
+                    let width_tiles = parts[4].trim().parse::<i32>().unwrap_or(2).clamp(1, 5);
+                    let speed = parts[5].trim().parse::<f32>().unwrap_or(0.8).clamp(0.25, 2.5);
+                    moving_platforms.push(MovingPlatformDef {
+                        tx,
+                        ty,
+                        end_tx,
+                        end_ty,
+                        width_tiles,
+                        speed,
+                    });
+                }
+                continue;
+            }
             if grid.len() >= 12 {
-                break;
+                continue;
             }
             let row: Vec<u8> = raw_row
                 .bytes()
@@ -503,7 +544,7 @@ impl GameEngine {
             name: if name.is_empty() { "Custom Stage".to_string() } else { name },
             theme: level_theme(theme_idx),
             grid,
-            moving_platforms: Vec::new(),
+            moving_platforms,
             par_time,
         });
         true
@@ -549,6 +590,10 @@ impl GameEngine {
                 self.start_custom_level();
                 return;
             }
+            GameMode::Daily => {
+                self.start_daily(self.daily_date_yyyymmdd);
+                return;
+            }
             GameMode::Campaign => {}
         }
         if self.stage_index + 1 < CAMPAIGN_COUNT {
@@ -581,6 +626,10 @@ impl GameEngine {
             }
             GameMode::Custom => {
                 self.start_custom_level();
+                return;
+            }
+            GameMode::Daily => {
+                self.start_daily(self.daily_date_yyyymmdd);
                 return;
             }
             GameMode::Campaign => {}
@@ -2135,6 +2184,12 @@ impl GameEngine {
                 }
                 if self.mode == GameMode::Practice {
                     self.push_music_stop();
+                    let dmg = self.boss_damage_taken;
+                    let bidx = self.practice_boss_index;
+                    let diff = self.difficulty.as_str();
+                    self.push_event(format!(
+                        r#"{{"e":"ms","type":"practice_boss_defeated","bossIndex":{bidx},"damageTakenDuringBoss":{dmg},"difficulty":"{diff}"}}"#
+                    ));
                     self.clear_rank = if self.boss_damage_taken == 0 {
                         "S"
                     } else if self.boss_damage_taken <= 1 {
@@ -2349,7 +2404,7 @@ impl GameEngine {
             return;
         }
 
-        if self.mode == GameMode::Practice || self.mode == GameMode::Custom {
+        if self.mode == GameMode::Practice || self.mode == GameMode::Custom || self.mode == GameMode::Daily {
             self.push_music_stop();
             self.push_sfx("stage_clear");
             let par = self.level.par_time;
@@ -2360,7 +2415,11 @@ impl GameEngine {
                 1.0
             };
             self.time_bonus = speed_bonus;
-            self.stage_bonus = if self.mode == GameMode::Practice { 500 } else { 300 };
+            self.stage_bonus = match self.mode {
+                GameMode::Practice => 500,
+                GameMode::Daily => 600,
+                _ => 300,
+            };
             self.score += speed_bonus + self.stage_bonus;
             let total_ratio = (coin_ratio + (par / self.stage_time.max(10.0)).min(1.0)) / 2.0;
             self.clear_rank = if self.stage_damage_taken == 0 && total_ratio >= 0.85 {
@@ -2372,6 +2431,27 @@ impl GameEngine {
             } else {
                 "C"
             };
+            if self.mode == GameMode::Custom {
+                self.push_event(format!(
+                    r#"{{"e":"ms","type":"custom_stage_cleared","damageTaken":{},"score":{}}}"#,
+                    self.stage_damage_taken, self.score
+                ));
+            } else if self.mode == GameMode::Daily {
+                let y = self.daily_date_yyyymmdd / 10000;
+                let m = (self.daily_date_yyyymmdd / 100) % 100;
+                let d = self.daily_date_yyyymmdd % 100;
+                self.push_event(format!(
+                    r#"{{"e":"ms","type":"daily_cleared","dateKey":"{:04}-{:02}-{:02}","totalTime":{:.3},"score":{},"damageTaken":{},"clearRank":"{}","difficulty":"{}"}}"#,
+                    y,
+                    m,
+                    d,
+                    self.total_time,
+                    self.score,
+                    self.stage_damage_taken,
+                    self.clear_rank,
+                    self.difficulty.as_str()
+                ));
+            }
             self.spawn_burst(self.goal_x + 8.0, self.goal_y + 8.0, Color::hex(0xfee761), 20, 110.0, 140.0);
             self.state = GameState::Victory;
             self.victory_firework_timer = 0.25;

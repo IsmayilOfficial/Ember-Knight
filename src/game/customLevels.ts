@@ -3,6 +3,15 @@ export const EDITOR_ROWS = 12;
 
 export type EditorWidth = 32 | 48 | 64;
 
+export interface CustomMovingPlatform {
+  tx: number;
+  ty: number;
+  endTx: number;
+  endTy: number;
+  widthTiles: number;
+  speed: number;
+}
+
 export interface CustomLevelData {
   id: string;
   name: string;
@@ -10,7 +19,19 @@ export interface CustomLevelData {
   width: EditorWidth;
   parTime: number;
   grid: string[]; // 12 rows of length `width`
+  movingPlatforms?: CustomMovingPlatform[];
   updatedAt: number;
+}
+
+export function getUtcDateKey(date = new Date()): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getUtcDateInt(date = new Date()): number {
+  return date.getUTCFullYear() * 10000 + (date.getUTCMonth() + 1) * 100 + date.getUTCDate();
 }
 
 export interface PaletteTileDef {
@@ -129,6 +150,9 @@ export function createStarterTemplate(kind: 'gauntlet' | 'walljump' | 'boss'): C
       width: w,
       parTime: 45,
       grid: g,
+      movingPlatforms: [
+        { tx: 22, ty: 7, endTx: 29, endTy: 5, widthTiles: 2, speed: 0.85 },
+      ],
       updatedAt: Date.now(),
     };
   }
@@ -233,6 +257,11 @@ export function toWasmLevelPayload(level: CustomLevelData): string {
   for (const row of level.grid) {
     lines.push(row);
   }
+  for (const mp of level.movingPlatforms ?? []) {
+    lines.push(
+      `MP:${Math.round(mp.tx)},${Math.round(mp.ty)},${Math.round(mp.endTx)},${Math.round(mp.endTy)},${Math.round(mp.widthTiles)},${mp.speed.toFixed(2)}`,
+    );
+  }
   return lines.join('\n');
 }
 
@@ -289,17 +318,23 @@ function fromBase64Url(b64: string): string {
 export function encodeLevelCode(level: CustomLevelData): string {
   const safeName = level.name.replace(/[|\r\n]/g, '').trim().slice(0, 28) || 'Custom Stage';
   const flat = level.grid.join('');
-  const payload = [safeName, level.themeIndex % 5, level.width, Math.round(level.parTime), rleEncode(flat)].join('|');
-  return `EK1:${toBase64Url(payload)}`;
+  const mps = (level.movingPlatforms ?? [])
+    .slice(0, 12)
+    .map((m) => `${Math.round(m.tx)},${Math.round(m.ty)},${Math.round(m.endTx)},${Math.round(m.endTy)},${Math.round(m.widthTiles)},${m.speed.toFixed(2)}`)
+    .join(';');
+  const payload = [safeName, level.themeIndex % 5, level.width, Math.round(level.parTime), rleEncode(flat), mps].join('|');
+  return `EK2:${toBase64Url(payload)}`;
 }
 
 export function decodeLevelCode(code: string): CustomLevelData | null {
   const trimmed = code.trim();
-  if (!trimmed.startsWith('EK1:')) return null;
+  const isV2 = trimmed.startsWith('EK2:');
+  const isV1 = trimmed.startsWith('EK1:');
+  if (!isV1 && !isV2) return null;
   try {
     const raw = fromBase64Url(trimmed.slice(4));
     const parts = raw.split('|');
-    if (parts.length !== 5) return null;
+    if (parts.length < 5) return null;
     const name = parts[0].trim().slice(0, 28) || 'Shared Stage';
     const themeIndex = Math.max(0, Math.min(4, parseInt(parts[1], 10) || 0));
     const rawW = parseInt(parts[2], 10);
@@ -316,6 +351,22 @@ export function decodeLevelCode(code: string): CustomLevelData | null {
       }
       grid.push(row);
     }
+    const movingPlatforms: CustomMovingPlatform[] = [];
+    if (isV2 && parts[5]) {
+      for (const entry of parts[5].split(';')) {
+        const p = entry.split(',');
+        if (p.length >= 6 && movingPlatforms.length < 12) {
+          movingPlatforms.push({
+            tx: Math.max(0, Math.min(width - 2, parseInt(p[0], 10) || 0)),
+            ty: Math.max(1, Math.min(10, parseInt(p[1], 10) || 6)),
+            endTx: Math.max(0, Math.min(width - 2, parseInt(p[2], 10) || 0)),
+            endTy: Math.max(1, Math.min(10, parseInt(p[3], 10) || 6)),
+            widthTiles: Math.max(1, Math.min(5, parseInt(p[4], 10) || 2)),
+            speed: Math.max(0.25, Math.min(2.5, parseFloat(p[5]) || 0.85)),
+          });
+        }
+      }
+    }
     return {
       id: `lvl_${Date.now()}_imp`,
       name,
@@ -323,6 +374,7 @@ export function decodeLevelCode(code: string): CustomLevelData | null {
       width,
       parTime,
       grid,
+      movingPlatforms,
       updatedAt: Date.now(),
     };
   } catch {

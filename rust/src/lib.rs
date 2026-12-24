@@ -132,6 +132,11 @@ pub extern "C" fn engine_start_practice(boss_index: u8, full_power: u8) {
 }
 
 #[no_mangle]
+pub extern "C" fn engine_start_daily(date_yyyymmdd: u32) {
+    with_engine(|e| e.start_daily(date_yyyymmdd));
+}
+
+#[no_mangle]
 pub extern "C" fn engine_scratch_ptr() -> *mut u8 {
     with_engine(|e| e.scratch_buf.as_mut_ptr()).unwrap_or(core::ptr::null_mut())
 }

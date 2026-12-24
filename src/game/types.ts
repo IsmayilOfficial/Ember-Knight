@@ -12,7 +12,7 @@ export type GameState =
 
 export type Difficulty = 'normal' | 'hard';
 
-export type GameMode = 'campaign' | 'boss_rush' | 'endless' | 'custom' | 'practice';
+export type GameMode = 'campaign' | 'boss_rush' | 'endless' | 'custom' | 'practice' | 'daily';
 
 export type BossVariant = 'meadow' | 'canyon' | 'spire' | 'citadel' | 'volcano';
 
@@ -322,6 +322,17 @@ export type GameMilestoneEvent =
     }
   | { type: 'boss_rush_cleared'; totalTime: number; difficulty: Difficulty }
   | { type: 'endless_floor_reached'; floor: number; score: number }
+  | { type: 'practice_boss_defeated'; bossIndex: number; damageTakenDuringBoss: number; difficulty: Difficulty }
+  | { type: 'custom_stage_cleared'; damageTaken: number; score: number }
+  | {
+      type: 'daily_cleared';
+      dateKey: string;
+      totalTime: number;
+      score: number;
+      damageTaken: number;
+      clearRank: string;
+      difficulty: Difficulty;
+    }
   | { type: 'score_reached'; score: number }
   | {
       type: 'stage_cleared';
@@ -355,5 +366,6 @@ export interface SavedProgress {
   bossRushBestTime: number | null;
   bestEndlessFloor: number;
   bestEndlessScore: number;
+  dailyBestTimes?: Record<string, number>;
   keyBindings: KeyBindings;
 }

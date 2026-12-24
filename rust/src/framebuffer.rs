@@ -238,9 +238,9 @@ impl Framebuffer {
                 let didx = (py as usize * VIEW_WIDTH + px as usize) * 4;
                 let mut r = (self.pixels[sidx] as u32 * inv_a + tint.r as u32 * tint_a) / 255;
                 let mut g = (self.pixels[sidx + 1] as u32 * inv_a + tint.g as u32 * tint_a) / 255;
-                let mut b = (self.pixels[sidx + 2] as u32 * inv_a + tint.b as u32 * tint_a) / 255;
+                let b = (self.pixels[sidx + 2] as u32 * inv_a + tint.b as u32 * tint_a) / 255;
                 if is_lava {
-                    let glow = ((px as f32 * 0.28 + time * 3.5 + d as f32).sin() * 0.5 + 0.5);
+                    let glow = (px as f32 * 0.28 + time * 3.5 + d as f32).sin() * 0.5 + 0.5;
                     if glow > 0.72 && d < 5 {
                         r = (r + 58).min(255);
                         g = (g + 26).min(255);

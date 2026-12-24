@@ -29,6 +29,8 @@ import { LevelEditorModal } from './components/LevelEditorModal';
 import { PracticeModal } from './components/PracticeModal';
 import {
   CustomLevelData,
+  getUtcDateInt,
+  getUtcDateKey,
   loadSavedCustomLevels,
   saveCustomLevels,
   toWasmLevelPayload,
@@ -47,6 +49,7 @@ import { sound } from './game/audio';
 import { GameEngine } from './game/rustEngine';
 import {
   sanitizeKnightName,
+  submitDailyScore,
   submitEndlessScore,
   submitTimeScore,
 } from './services/leaderboard';
@@ -86,6 +89,7 @@ const DEFAULT_PROGRESS: SavedProgress = {
   bossRushBestTime: null,
   bestEndlessFloor: 0,
   bestEndlessScore: 0,
+  dailyBestTimes: {},
   keyBindings: DEFAULT_KEY_BINDINGS,
 };
 
@@ -129,6 +133,10 @@ function loadProgress(): SavedProgress {
       bossRushBestTime: typeof parsed.bossRushBestTime === 'number' ? parsed.bossRushBestTime : null,
       bestEndlessFloor: typeof parsed.bestEndlessFloor === 'number' ? parsed.bestEndlessFloor : 0,
       bestEndlessScore: typeof parsed.bestEndlessScore === 'number' ? parsed.bestEndlessScore : 0,
+      dailyBestTimes:
+        parsed.dailyBestTimes && typeof parsed.dailyBestTimes === 'object'
+          ? parsed.dailyBestTimes
+          : {},
       keyBindings: sanitizeBindings(parsed.keyBindings),
     };
   } catch {
@@ -201,6 +209,13 @@ export default function App() {
   } | null>(null);
   const [bestEndlessFloor, setBestEndlessFloor] = useState(initialProgress.current.bestEndlessFloor);
   const [bestEndlessScore, setBestEndlessScore] = useState(initialProgress.current.bestEndlessScore);
+  const [dailyBestTimes, setDailyBestTimes] = useState<Record<string, number>>(
+    initialProgress.current.dailyBestTimes ?? {},
+  );
+  const dailyBestTimesRef = useRef<Record<string, number>>(dailyBestTimes);
+  dailyBestTimesRef.current = dailyBestTimes;
+  const todayUtcKey = getUtcDateKey();
+  const todayDailyBest = dailyBestTimes[todayUtcKey] ?? null;
   const [keyBindings, setKeyBindings] = useState<KeyBindings>(initialProgress.current.keyBindings);
   const [listeningAction, setListeningAction] = useState<KeyAction | null>(null);
   const [gamepadName, setGamepadName] = useState<string | null>(null);
@@ -357,6 +372,7 @@ export default function App() {
             patch.bossRushBestTime !== undefined ? patch.bossRushBestTime : bossRushBestTime,
           bestEndlessFloor: patch.bestEndlessFloor ?? bestEndlessFloor,
           bestEndlessScore: patch.bestEndlessScore ?? bestEndlessScore,
+          dailyBestTimes: patch.dailyBestTimes ?? dailyBestTimes,
           keyBindings: patch.keyBindings ?? keyBindings,
         };
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
@@ -381,6 +397,7 @@ export default function App() {
       bossRushBestTime,
       bestEndlessFloor,
       bestEndlessScore,
+      dailyBestTimes,
       keyBindings,
     ],
   );
@@ -440,6 +457,7 @@ export default function App() {
       bossRushBestTime,
       bestEndlessFloor,
       bestEndlessScore,
+      dailyBestTimes,
       keyBindings,
     });
   }, [
@@ -459,6 +477,7 @@ export default function App() {
     bossRushBestTime,
     bestEndlessFloor,
     bestEndlessScore,
+    dailyBestTimes,
     keyBindings,
     persistProgress,
   ]);
@@ -506,6 +525,8 @@ export default function App() {
     const nextUnlocked = { ...prev.unlocked };
     let nextPerfected = prev.perfectedCoinStages;
     let nextFoundRelics = prev.foundRelics;
+    let nextPracticeBosses = prev.practiceDefeatedBosses ?? [];
+    let nextDashEvades = prev.dashEvadesCount ?? 0;
     const newlyUnlocked: AchievementDef[] = [];
 
     const tryUnlock = (id: string) => {
@@ -527,6 +548,8 @@ export default function App() {
         break;
       case 'dash_evaded':
         tryUnlock('dash_evade');
+        nextDashEvades += 1;
+        if (nextDashEvades >= 3) tryUnlock('evade_master');
         break;
       case 'pogo_bounce':
         tryUnlock('pogo_master');
@@ -585,6 +608,40 @@ export default function App() {
         setBestEndlessFloor((curr) => Math.max(curr, event.floor));
         setBestEndlessScore((curr) => Math.max(curr, event.score));
         break;
+      case 'practice_boss_defeated':
+        if (event.damageTakenDuringBoss === 0) tryUnlock('practice_nohit');
+        if (!nextPracticeBosses.includes(event.bossIndex)) {
+          nextPracticeBosses = [...nextPracticeBosses, event.bossIndex].sort((a, b) => a - b);
+        }
+        if ([0, 1, 2, 3, 4].every((idx) => nextPracticeBosses.includes(idx))) {
+          tryUnlock('practice_all');
+        }
+        break;
+      case 'custom_stage_cleared':
+        tryUnlock('forge_clear');
+        break;
+      case 'daily_cleared': {
+        tryUnlock('daily_clear');
+        if (event.damageTaken === 0) tryUnlock('daily_flawless');
+        const dateKey = event.dateKey || getUtcDateKey();
+        const prevBest = dailyBestTimesRef.current[dateKey];
+        if (prevBest === undefined || event.totalTime < prevBest) {
+          const updated = { ...dailyBestTimesRef.current, [dateKey]: event.totalTime };
+          dailyBestTimesRef.current = updated;
+          setDailyBestTimes(updated);
+        }
+        if (fbUserRef.current) {
+          void submitDailyScore(fbUserRef.current, {
+            dateKey,
+            displayName: knightTagRef.current,
+            armorId: selectedArmorRef.current,
+            difficulty: event.difficulty,
+            score: event.score,
+            timeSec: event.totalTime,
+          }).catch(() => {});
+        }
+        break;
+      }
       case 'score_reached':
         if (event.score >= 5000) tryUnlock('high_scorer');
         break;
@@ -632,11 +689,15 @@ export default function App() {
 
     const perfectedChanged = nextPerfected !== prev.perfectedCoinStages;
     const relicsChanged = nextFoundRelics !== prev.foundRelics;
-    if (newlyUnlocked.length > 0 || perfectedChanged || relicsChanged) {
+    const practiceChanged = nextPracticeBosses !== (prev.practiceDefeatedBosses ?? []);
+    const evadesChanged = nextDashEvades !== (prev.dashEvadesCount ?? 0);
+    if (newlyUnlocked.length > 0 || perfectedChanged || relicsChanged || practiceChanged || evadesChanged) {
       const nextState: AchievementState = {
         unlocked: nextUnlocked,
         perfectedCoinStages: nextPerfected,
         foundRelics: nextFoundRelics,
+        practiceDefeatedBosses: nextPracticeBosses,
+        dashEvadesCount: nextDashEvades,
       };
       achievementsRef.current = nextState;
       setAchievements(nextState);
@@ -652,6 +713,22 @@ export default function App() {
         return uniqueNew.length > 0 ? [...curr, ...uniqueNew] : curr;
       });
     }
+  }, []);
+
+  const unlockBadge = useCallback((id: string) => {
+    const prev = achievementsRef.current;
+    if (prev.unlocked[id]) return;
+    const def = ACHIEVEMENT_MAP[id];
+    if (!def) return;
+    const nextState: AchievementState = {
+      ...prev,
+      unlocked: { ...prev.unlocked, [id]: new Date().toISOString() },
+    };
+    achievementsRef.current = nextState;
+    setAchievements(nextState);
+    saveAchievementState(nextState);
+    sound.playAchievement();
+    setToastQueue((q) => [...q, def]);
   }, []);
 
   const handleResetAchievements = useCallback(() => {
@@ -718,6 +795,8 @@ export default function App() {
     } else if (mode === 'endless') {
       if (!isEndlessUnlocked) return;
       engineRef.current?.startEndlessTower();
+    } else if (mode === 'daily') {
+      engineRef.current?.startDaily(getUtcDateInt());
     } else if (mode === 'practice') {
       engineRef.current?.startPractice(lastPracticeBoss.index, lastPracticeBoss.fullPower);
     } else if (mode === 'custom') {
@@ -933,22 +1012,26 @@ export default function App() {
                     ? 'FLR'
                     : hud.mode === 'boss_rush'
                       ? 'RUSH'
-                      : hud.mode === 'practice'
-                        ? 'PRAC'
-                        : hud.mode === 'custom'
-                          ? 'FORGE'
-                          : 'STG'}
+                      : hud.mode === 'daily'
+                        ? 'DAY'
+                        : hud.mode === 'practice'
+                          ? 'PRAC'
+                          : hud.mode === 'custom'
+                            ? 'FORGE'
+                            : 'STG'}
                 </span>
                 <span>
                   {hud.mode === 'endless'
                     ? hud.endlessFloor
                     : hud.mode === 'boss_rush'
                       ? `${hud.bossRushRound}/${hud.bossRushTotal}`
-                      : hud.mode === 'practice'
-                        ? `B${hud.bossRushRound}`
-                        : hud.mode === 'custom'
-                          ? '1/1'
-                          : `${hud.stageIndex + 1}/${hud.stageCount}`}
+                      : hud.mode === 'daily'
+                        ? todayUtcKey.slice(5)
+                        : hud.mode === 'practice'
+                          ? `B${hud.bossRushRound}`
+                          : hud.mode === 'custom'
+                            ? '1/1'
+                            : `${hud.stageIndex + 1}/${hud.stageCount}`}
                 </span>
               </div>
 
@@ -1046,11 +1129,13 @@ export default function App() {
                   ? `Tower Floor ${hud.endlessFloor} · ${hud.stageName}`
                   : hud.mode === 'boss_rush'
                     ? `Boss Rush ${hud.bossRushRound}/${hud.bossRushTotal} · ${hud.stageName}`
-                    : hud.mode === 'practice'
-                      ? `Practice Arena · ${hud.bossName}`
-                      : hud.mode === 'custom'
-                        ? `Custom Stage · ${hud.stageName}`
-                        : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
+                    : hud.mode === 'daily'
+                      ? `Daily Challenge · ${hud.stageName}`
+                      : hud.mode === 'practice'
+                        ? `Practice Arena · ${hud.bossName}`
+                        : hud.mode === 'custom'
+                          ? `Custom Stage · ${hud.stageName}`
+                          : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
               </div>
             )}
 
@@ -1100,6 +1185,7 @@ export default function App() {
                     {(
                       [
                         { id: 'campaign', label: 'Campaign' },
+                        { id: 'daily', label: 'Daily' },
                         { id: 'boss_rush', label: 'Boss Rush' },
                         { id: 'endless', label: 'Endless Tower' },
                       ] as const
@@ -1195,9 +1281,11 @@ export default function App() {
                   >
                     {selectedMode === 'boss_rush'
                       ? 'Start Boss Rush'
-                      : selectedMode === 'endless'
-                        ? 'Climb Endless Tower'
-                        : 'Start Game'}
+                      : selectedMode === 'daily'
+                        ? `Play Daily ${todayUtcKey.slice(5)}`
+                        : selectedMode === 'endless'
+                          ? 'Climb Endless Tower'
+                          : 'Start Game'}
                   </button>
                   <button
                     onClick={() => {
@@ -1247,6 +1335,12 @@ export default function App() {
                       <span>Tower Best: F{bestEndlessFloor}</span>
                     </>
                   )}
+                  {todayDailyBest !== null && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>Daily PB: {formatSpeedTime(todayDailyBest)}</span>
+                    </>
+                  )}
                 </div>
               </div>
             )}
@@ -1262,11 +1356,13 @@ export default function App() {
                     ? `Endless Tower · Floor ${hud.endlessFloor}`
                     : hud.mode === 'boss_rush'
                       ? `Boss Rush · Round ${hud.bossRushRound}/${hud.bossRushTotal}`
-                      : hud.mode === 'practice'
-                        ? `Practice Arena · ${hud.bossName}`
-                        : hud.mode === 'custom'
-                          ? `Custom Stage · ${hud.stageName}`
-                          : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
+                      : hud.mode === 'daily'
+                        ? `Daily Challenge · ${hud.stageName}`
+                        : hud.mode === 'practice'
+                          ? `Practice Arena · ${hud.bossName}`
+                          : hud.mode === 'custom'
+                            ? `Custom Stage · ${hud.stageName}`
+                            : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
                 </p>
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                   <button
@@ -1385,11 +1481,13 @@ export default function App() {
                     ? `Reached Floor ${hud.endlessFloor} · Best Floor ${bestEndlessFloor}`
                     : hud.mode === 'boss_rush'
                       ? `Boss Rush · Defeated at Round ${hud.bossRushRound}/${hud.bossRushTotal}`
-                      : hud.mode === 'practice'
-                        ? `Practice Arena · ${hud.bossName}`
-                        : hud.mode === 'custom'
-                          ? `Custom Stage · ${hud.stageName}`
-                          : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
+                      : hud.mode === 'daily'
+                        ? `Daily Challenge · ${hud.stageName}`
+                        : hud.mode === 'practice'
+                          ? `Practice Arena · ${hud.bossName}`
+                          : hud.mode === 'custom'
+                            ? `Custom Stage · ${hud.stageName}`
+                            : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
                 </p>
 
                 <div className="mt-5 flex items-center gap-6 bg-[#1e2436] border-2 border-[#f3f0e6]/60 px-6 py-3.5 tabular-nums">
@@ -1442,24 +1540,28 @@ export default function App() {
                 <span className="font-pixel text-[11px] text-[#fee761]">
                   {hud.mode === 'boss_rush'
                     ? `All ${hud.bossRushTotal} Guardians Defeated`
-                    : hud.mode === 'practice'
-                      ? `${hud.bossName} Defeated`
-                      : hud.mode === 'custom'
-                        ? hud.stageName
-                        : hud.newGamePlus
-                          ? 'Ashen Caldera Conquered'
-                          : 'Caldera Conquered'}
+                    : hud.mode === 'daily'
+                      ? `${hud.stageName} · ${todayUtcKey} UTC`
+                      : hud.mode === 'practice'
+                        ? `${hud.bossName} Defeated`
+                        : hud.mode === 'custom'
+                          ? hud.stageName
+                          : hud.newGamePlus
+                            ? 'Ashen Caldera Conquered'
+                            : 'Caldera Conquered'}
                 </span>
                 <h2 className="mt-2 font-pixel text-2xl sm:text-4xl text-[#fffdf7] drop-shadow-[4px_4px_0_#9e2835]">
                   {hud.mode === 'boss_rush'
                     ? 'Gauntlet Clear'
-                    : hud.mode === 'practice'
-                      ? 'Arena Clear'
-                      : hud.mode === 'custom'
-                        ? 'Stage Clear'
-                        : hud.newGamePlus
-                          ? 'Ashen Victory'
-                          : 'Victory'}
+                    : hud.mode === 'daily'
+                      ? 'Daily Clear'
+                      : hud.mode === 'practice'
+                        ? 'Arena Clear'
+                        : hud.mode === 'custom'
+                          ? 'Stage Clear'
+                          : hud.newGamePlus
+                            ? 'Ashen Victory'
+                            : 'Victory'}
                 </h2>
 
                 <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 w-full max-w-[520px] bg-[#1e2436]/95 border-2 border-[#fee761] p-4 tabular-nums">
@@ -1686,7 +1788,10 @@ export default function App() {
                   await signOutUser();
                 }}
                 hasLocalPbs={
-                  bestTime !== null || bossRushBestTime !== null || bestEndlessFloor > 0
+                  bestTime !== null ||
+                  bossRushBestTime !== null ||
+                  bestEndlessFloor > 0 ||
+                  todayDailyBest !== null
                 }
                 onSyncLocalPbs={async () => {
                   if (!fbUser) return 'Sign in required.';
@@ -1721,6 +1826,17 @@ export default function App() {
                     });
                     if (res === 'submitted') count += 1;
                   }
+                  if (todayDailyBest !== null) {
+                    const res = await submitDailyScore(fbUser, {
+                      dateKey: todayUtcKey,
+                      displayName: knightTag,
+                      armorId: selectedArmor,
+                      difficulty,
+                      score: hud.highScore,
+                      timeSec: todayDailyBest,
+                    });
+                    if (res === 'submitted') count += 1;
+                  }
                   return count > 0
                     ? `Uploaded ${count} personal best${count > 1 ? 's' : ''}.`
                     : 'Global records already up to date.';
@@ -1736,6 +1852,7 @@ export default function App() {
                 initialLevelId={activeCustomLevelId}
                 onSaveLevels={handleSaveCustomLevels}
                 onPlayLevel={handlePlayCustomLevel}
+                onCodeShared={() => unlockBadge('forge_share')}
                 onClose={() => setActiveModal(null)}
               />
             )}

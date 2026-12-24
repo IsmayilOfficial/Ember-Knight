@@ -1,17 +1,21 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
   Download,
   Hammer,
+  MoveHorizontal,
   Play,
   Plus,
+  Redo2,
   Save,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
 import {
   CustomLevelData,
+  CustomMovingPlatform,
   EDITOR_ROWS,
   EDITOR_THEMES,
   EditorWidth,
@@ -29,14 +33,42 @@ interface LevelEditorModalProps {
   initialLevelId?: string | null;
   onSaveLevels: (levels: CustomLevelData[]) => void;
   onPlayLevel: (level: CustomLevelData) => void;
+  onCodeShared?: () => void;
   onClose: () => void;
 }
+
+const MAX_HISTORY = 30;
+
+function cloneLevel(lvl: CustomLevelData): CustomLevelData {
+  return {
+    ...lvl,
+    grid: [...lvl.grid],
+    movingPlatforms: (lvl.movingPlatforms ?? []).map((m) => ({ ...m })),
+  };
+}
+
+const THEME_SKY_BOTTOM: Record<number, string> = {
+  0: '#9cd6e8',
+  1: '#f2b880',
+  2: '#505e9c',
+  3: '#874259',
+  4: '#a83424',
+};
+
+const THEME_HILL: Record<number, string> = {
+  0: '#2d7a47',
+  1: '#9c522b',
+  2: '#323c6e',
+  3: '#452236',
+  4: '#2e1116',
+};
 
 export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
   levels,
   initialLevelId,
   onSaveLevels,
   onPlayLevel,
+  onCodeShared,
   onClose,
 }) => {
   const initialLevel = useMemo(() => {
@@ -47,27 +79,151 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
     return levels[0] ?? createStarterTemplate('walljump');
   }, [levels, initialLevelId]);
 
-  const [draft, setDraft] = useState<CustomLevelData>(() => ({
-    ...initialLevel,
-    grid: [...initialLevel.grid],
-  }));
+  const [draft, setDraft] = useState<CustomLevelData>(() => cloneLevel(initialLevel));
+  const [past, setPast] = useState<CustomLevelData[]>([]);
+  const [future, setFuture] = useState<CustomLevelData[]>([]);
   const [selectedTile, setSelectedTile] = useState<string>('#');
   const [notice, setNotice] = useState<{ text: string; kind: 'ok' | 'err' } | null>(null);
   const [importText, setImportText] = useState('');
   const [showImport, setShowImport] = useState(false);
+  const [showPlatforms, setShowPlatforms] = useState(false);
   const [copied, setCopied] = useState(false);
   const paintingRef = useRef<'paint' | 'erase' | null>(null);
+  const strokeSavedRef = useRef(false);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const flash = (text: string, kind: 'ok' | 'err' = 'ok') => {
     setNotice({ text, kind });
   };
 
+  const pushHistory = useCallback((snapshot: CustomLevelData) => {
+    setPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), cloneLevel(snapshot)]);
+    setFuture([]);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setPast((prev) => {
+      if (prev.length === 0) return prev;
+      const previous = prev[prev.length - 1];
+      setFuture((f) => [cloneLevel(draft), ...f.slice(0, MAX_HISTORY - 1)]);
+      setDraft(cloneLevel(previous));
+      return prev.slice(0, -1);
+    });
+  }, [draft]);
+
+  const handleRedo = useCallback(() => {
+    setFuture((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev[0];
+      setPast((p) => [...p.slice(-(MAX_HISTORY - 1)), cloneLevel(draft)]);
+      setDraft(cloneLevel(next));
+      return prev.slice(1);
+    });
+  }, [draft]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
+
+  // Live miniature pixel-art preview renderer
+  useEffect(() => {
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return;
+    const tilePx = 4;
+    const w = draft.width * tilePx;
+    const h = EDITOR_ROWS * tilePx;
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const themeIdx = draft.themeIndex % EDITOR_THEMES.length;
+    const theme = EDITOR_THEMES[themeIdx];
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, theme.sky);
+    grad.addColorStop(1, THEME_SKY_BOTTOM[themeIdx] ?? theme.sky);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle parallax hills
+    ctx.fillStyle = THEME_HILL[themeIdx] ?? '#2c344d';
+    for (let x = 0; x < draft.width; x += 6) {
+      const hillH = 8 + ((x * 7 + themeIdx * 5) % 10);
+      ctx.fillRect(x * tilePx, h - hillH, 8 * tilePx, hillH);
+    }
+
+    // Tiles
+    for (let y = 0; y < EDITOR_ROWS; y++) {
+      const row = draft.grid[y] ?? '';
+      for (let x = 0; x < draft.width; x++) {
+        const ch = row[x] ?? '.';
+        if (ch === '.') continue;
+        const px = x * tilePx;
+        const py = y * tilePx;
+        if (ch === 'T') {
+          const glow = ctx.createRadialGradient(px + 2, py + 2, 1, px + 2, py + 2, 9);
+          glow.addColorStop(0, 'rgba(255, 210, 90, 0.7)');
+          glow.addColorStop(1, 'rgba(255, 130, 30, 0)');
+          ctx.fillStyle = glow;
+          ctx.fillRect(px - 7, py - 7, 18, 18);
+          ctx.fillStyle = '#f79617';
+          ctx.fillRect(px + 1, py + 1, 2, 3);
+        } else if (ch === 'B' || ch === 'V') {
+          ctx.fillStyle = ch === 'V' ? '#ff9f40' : '#d49a57';
+          ctx.fillRect(px, py, tilePx, 2);
+        } else if (ch === '^') {
+          ctx.fillStyle = '#d8e0f2';
+          ctx.fillRect(px + 1, py + 2, 2, 2);
+        } else if (ch === 'o' || ch === 'g' || ch === 'h' || ch === 'A' || ch === 'F' || ch === 'R') {
+          ctx.fillStyle = PALETTE_MAP[ch]?.color ?? '#fee761';
+          ctx.fillRect(px + 1, py + 1, 2, 2);
+        } else {
+          ctx.fillStyle = PALETTE_MAP[ch]?.color ?? theme.ground;
+          ctx.fillRect(px, py, tilePx, tilePx);
+        }
+      }
+    }
+
+    // Moving platforms and dashed travel tracks
+    for (const mp of draft.movingPlatforms ?? []) {
+      ctx.strokeStyle = 'rgba(100, 227, 255, 0.7)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo((mp.tx + mp.widthTiles * 0.5) * tilePx, (mp.ty + 0.5) * tilePx);
+      ctx.lineTo((mp.endTx + mp.widthTiles * 0.5) * tilePx, (mp.endTy + 0.5) * tilePx);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#64e3ff';
+      ctx.fillRect(mp.tx * tilePx, mp.ty * tilePx, mp.widthTiles * tilePx, 3);
+    }
+  }, [draft]);
+
   const applyTileAt = (x: number, y: number, tileChar: string) => {
     setDraft((prev) => {
       if (y < 0 || y >= EDITOR_ROWS || x < 0 || x >= prev.width) return prev;
       if (prev.grid[y][x] === tileChar) return prev;
+      if (!strokeSavedRef.current) {
+        pushHistory(prev);
+        strokeSavedRef.current = true;
+      }
       const nextGrid = [...prev.grid];
-      // Enforce single Spawn (P) and Goal (G) for clean level behavior
       if (tileChar === 'P' || tileChar === 'G') {
         for (let r = 0; r < EDITOR_ROWS; r++) {
           if (nextGrid[r].includes(tileChar)) {
@@ -83,7 +239,7 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
 
   const handleSave = (): CustomLevelData => {
     const clean: CustomLevelData = {
-      ...draft,
+      ...cloneLevel(draft),
       name: draft.name.trim() || 'Untitled Stage',
       updatedAt: Date.now(),
     };
@@ -106,8 +262,9 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
   };
 
   const handleNew = (template: 'gauntlet' | 'walljump' | 'boss') => {
+    pushHistory(draft);
     const created = createStarterTemplate(template);
-    setDraft(created);
+    setDraft(cloneLevel(created));
     flash(`Loaded ${created.name} template.`);
   };
 
@@ -115,7 +272,8 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
     const remaining = levels.filter((l) => l.id !== id);
     onSaveLevels(remaining);
     if (draft.id === id) {
-      setDraft(remaining[0] ?? createStarterTemplate('gauntlet'));
+      pushHistory(draft);
+      setDraft(cloneLevel(remaining[0] ?? createStarterTemplate('gauntlet')));
     }
     flash('Level deleted.');
   };
@@ -125,28 +283,92 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
-      flash('Share code copied!');
+      onCodeShared?.();
+      flash('EK2 share code copied!');
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
       setImportText(code);
       setShowImport(true);
-      flash('Copy the EK1 code below.');
+      onCodeShared?.();
+      flash('Copy the EK2 code below.');
     }
   };
 
   const handleImport = () => {
     const decoded = decodeLevelCode(importText);
     if (!decoded) {
-      flash('Invalid level code. Codes start with EK1:', 'err');
+      flash('Invalid level code. Codes start with EK2: or EK1:', 'err');
       return;
     }
+    pushHistory(draft);
     const next = [decoded, ...levels];
     onSaveLevels(next);
-    setDraft(decoded);
+    setDraft(cloneLevel(decoded));
     setImportText('');
     setShowImport(false);
     flash(`Imported "${decoded.name}"!`);
   };
+
+  const movingPlatforms = draft.movingPlatforms ?? [];
+
+  const handleAddPlatform = () => {
+    if (movingPlatforms.length >= 12) {
+      flash('Maximum 12 moving platforms per stage.', 'err');
+      return;
+    }
+    pushHistory(draft);
+    const baseTx = Math.min(draft.width - 8, 8 + movingPlatforms.length * 4);
+    const nextMp: CustomMovingPlatform = {
+      tx: Math.max(1, baseTx),
+      ty: 7,
+      endTx: Math.min(draft.width - 3, Math.max(1, baseTx) + 6),
+      endTy: 7,
+      widthTiles: 2,
+      speed: 0.85,
+    };
+    setDraft((p) => ({
+      ...p,
+      movingPlatforms: [...(p.movingPlatforms ?? []), nextMp],
+      updatedAt: Date.now(),
+    }));
+    setShowPlatforms(true);
+  };
+
+  const handleUpdatePlatform = (index: number, patch: Partial<CustomMovingPlatform>) => {
+    pushHistory(draft);
+    setDraft((p) => {
+      const list = [...(p.movingPlatforms ?? [])];
+      if (!list[index]) return p;
+      const merged = { ...list[index], ...patch };
+      list[index] = {
+        tx: Math.max(0, Math.min(p.width - 2, Math.round(merged.tx))),
+        ty: Math.max(1, Math.min(10, Math.round(merged.ty))),
+        endTx: Math.max(0, Math.min(p.width - 2, Math.round(merged.endTx))),
+        endTy: Math.max(1, Math.min(10, Math.round(merged.endTy))),
+        widthTiles: Math.max(1, Math.min(5, Math.round(merged.widthTiles))),
+        speed: Math.max(0.3, Math.min(2.5, Number(merged.speed.toFixed(2)))),
+      };
+      return { ...p, movingPlatforms: list, updatedAt: Date.now() };
+    });
+  };
+
+  const handleDeletePlatform = (index: number) => {
+    pushHistory(draft);
+    setDraft((p) => ({
+      ...p,
+      movingPlatforms: (p.movingPlatforms ?? []).filter((_, i) => i !== index),
+      updatedAt: Date.now(),
+    }));
+  };
+
+  const mpMarkers = useMemo(() => {
+    const map = new Map<string, string>();
+    movingPlatforms.forEach((mp, idx) => {
+      map.set(`${mp.tx}_${mp.ty}`, `M${idx + 1}`);
+      map.set(`${mp.endTx}_${mp.endTy}`, `E${idx + 1}`);
+    });
+    return map;
+  }, [movingPlatforms]);
 
   const theme = EDITOR_THEMES[draft.themeIndex % EDITOR_THEMES.length];
 
@@ -155,9 +377,11 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
       className="absolute inset-0 bg-[#121521]/98 flex flex-col p-2.5 sm:p-4 z-30 select-none"
       onMouseUp={() => {
         paintingRef.current = null;
+        strokeSavedRef.current = false;
       }}
       onMouseLeave={() => {
         paintingRef.current = null;
+        strokeSavedRef.current = false;
       }}
     >
       {/* Header */}
@@ -172,11 +396,31 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
             value={draft.name}
             maxLength={28}
             onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))}
-            className="bg-[#181425] border border-[#3a4466] focus:border-[#fee761] outline-none px-2 py-0.5 text-[11px] text-[#f4f0e8] w-32 sm:w-44"
+            className="bg-[#181425] border border-[#3a4466] focus:border-[#fee761] outline-none px-2 py-0.5 text-[11px] text-[#f4f0e8] w-28 sm:w-44"
             aria-label="Level name"
           />
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            disabled={past.length === 0}
+            onClick={handleUndo}
+            className="p-1 bg-[#2c344d] hover:bg-[#3a4466] disabled:opacity-40 border border-[#181425] text-[#f4f0e8] cursor-pointer disabled:cursor-default"
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+          >
+            <Undo2 className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            disabled={future.length === 0}
+            onClick={handleRedo}
+            className="p-1 bg-[#2c344d] hover:bg-[#3a4466] disabled:opacity-40 border border-[#181425] text-[#f4f0e8] cursor-pointer disabled:cursor-default"
+            title="Redo (Ctrl+Y)"
+            aria-label="Redo"
+          >
+            <Redo2 className="w-3 h-3" />
+          </button>
           <button
             type="button"
             onClick={handlePlay}
@@ -197,7 +441,7 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
             type="button"
             onClick={() => void handleCopyCode()}
             className="inline-flex items-center gap-1 px-2 py-1 bg-[#2c344d] hover:bg-[#3a4466] border border-[#181425] text-[10px] text-[#fee761] cursor-pointer"
-            title="Copy shareable level code"
+            title="Copy shareable EK2 level code"
           >
             {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
             <span className="hidden sm:inline">Share</span>
@@ -224,12 +468,12 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
 
       {/* Import Drawer */}
       {showImport && (
-        <div className="mt-2 flex items-center gap-1.5 bg-[#181425] border border-[#3a4466] p-1.5 shrink-0">
+        <div className="mt-1.5 flex items-center gap-1.5 bg-[#181425] border border-[#3a4466] p-1.5 shrink-0">
           <input
             type="text"
             value={importText}
             onChange={(e) => setImportText(e.target.value)}
-            placeholder="Paste EK1:... level code"
+            placeholder="Paste EK2: or EK1: level code"
             className="flex-1 min-w-0 bg-[#121521] border border-[#3a4466] focus:border-[#64e3ff] outline-none px-2 py-1 text-[10px] text-[#f4f0e8] font-mono"
           />
           <button
@@ -243,11 +487,14 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
       )}
 
       {/* Controls Bar */}
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] shrink-0">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[10px] shrink-0">
+        <div className="flex flex-wrap items-center gap-1">
           <select
             value={draft.themeIndex}
-            onChange={(e) => setDraft((p) => ({ ...p, themeIndex: Number(e.target.value) }))}
+            onChange={(e) => {
+              pushHistory(draft);
+              setDraft((p) => ({ ...p, themeIndex: Number(e.target.value) }));
+            }}
             className="bg-[#181425] border border-[#3a4466] text-[#f4f0e8] px-1.5 py-0.5 text-[10px]"
             aria-label="Biome theme"
           >
@@ -259,7 +506,10 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
           </select>
           <select
             value={draft.width}
-            onChange={(e) => setDraft((p) => resizeLevelWidth(p, Number(e.target.value) as EditorWidth))}
+            onChange={(e) => {
+              pushHistory(draft);
+              setDraft((p) => resizeLevelWidth(p, Number(e.target.value) as EditorWidth));
+            }}
             className="bg-[#181425] border border-[#3a4466] text-[#f4f0e8] px-1.5 py-0.5 text-[10px]"
             aria-label="Stage width"
           >
@@ -267,6 +517,18 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
             <option value={48}>48 tiles</option>
             <option value={64}>64 tiles</option>
           </select>
+          <button
+            type="button"
+            onClick={() => setShowPlatforms((v) => !v)}
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 border cursor-pointer ${
+              showPlatforms
+                ? 'bg-[#1f4259] border-[#64e3ff] text-[#64e3ff]'
+                : 'bg-[#20263a] hover:bg-[#2e3854] border-[#3a4466] text-[#64e3ff]'
+            }`}
+          >
+            <MoveHorizontal className="w-3 h-3" />
+            <span>Platforms ({movingPlatforms.length})</span>
+          </button>
           <button
             type="button"
             onClick={() => handleNew('walljump')}
@@ -303,9 +565,124 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
         )}
       </div>
 
+      {/* Moving Platforms Drawer */}
+      {showPlatforms && (
+        <div className="mt-1.5 p-2 bg-[#181425] border border-[#64e3ff]/60 shrink-0 max-h-28 overflow-y-auto text-[10px]">
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="font-pixel text-[8px] text-[#64e3ff]">
+              Moving Platforms (Cyan M=Start, E=End)
+            </span>
+            <button
+              type="button"
+              onClick={handleAddPlatform}
+              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-[#1f4259] hover:bg-[#285a7a] border border-[#64e3ff] text-[#fffdf7] cursor-pointer"
+            >
+              <Plus className="w-2.5 h-2.5" />
+              <span>Add</span>
+            </button>
+          </div>
+          {movingPlatforms.length === 0 ? (
+            <div className="text-[#8c97b3]">No moving platforms yet. Click Add to place one.</div>
+          ) : (
+            <div className="space-y-1">
+              {movingPlatforms.map((mp, idx) => (
+                <div key={idx} className="flex flex-wrap items-center gap-1.5 bg-[#121521] border border-[#3a4466] px-2 py-1">
+                  <span className="font-pixel text-[8px] text-[#64e3ff] w-6">#{idx + 1}</span>
+                  <label className="inline-flex items-center gap-1 text-[#9fa9c2]">
+                    X
+                    <input
+                      type="number"
+                      min={0}
+                      max={draft.width - 2}
+                      value={mp.tx}
+                      onChange={(e) => handleUpdatePlatform(idx, { tx: Number(e.target.value) })}
+                      className="w-10 bg-[#181425] border border-[#3a4466] text-[#f3f0e6] px-1"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1 text-[#9fa9c2]">
+                    Y
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={mp.ty}
+                      onChange={(e) => handleUpdatePlatform(idx, { ty: Number(e.target.value) })}
+                      className="w-10 bg-[#181425] border border-[#3a4466] text-[#f3f0e6] px-1"
+                    />
+                  </label>
+                  <span className="text-[#6e7994]">→</span>
+                  <label className="inline-flex items-center gap-1 text-[#9fa9c2]">
+                    X2
+                    <input
+                      type="number"
+                      min={0}
+                      max={draft.width - 2}
+                      value={mp.endTx}
+                      onChange={(e) => handleUpdatePlatform(idx, { endTx: Number(e.target.value) })}
+                      className="w-10 bg-[#181425] border border-[#3a4466] text-[#f3f0e6] px-1"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1 text-[#9fa9c2]">
+                    Y2
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={mp.endTy}
+                      onChange={(e) => handleUpdatePlatform(idx, { endTy: Number(e.target.value) })}
+                      className="w-10 bg-[#181425] border border-[#3a4466] text-[#f3f0e6] px-1"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1 text-[#9fa9c2]">
+                    W
+                    <input
+                      type="number"
+                      min={1}
+                      max={5}
+                      value={mp.widthTiles}
+                      onChange={(e) => handleUpdatePlatform(idx, { widthTiles: Number(e.target.value) })}
+                      className="w-9 bg-[#181425] border border-[#3a4466] text-[#f3f0e6] px-1"
+                    />
+                  </label>
+                  <label className="inline-flex items-center gap-1 text-[#9fa9c2]">
+                    Spd
+                    <input
+                      type="number"
+                      step={0.1}
+                      min={0.3}
+                      max={2.5}
+                      value={mp.speed}
+                      onChange={(e) => handleUpdatePlatform(idx, { speed: Number(e.target.value) })}
+                      className="w-11 bg-[#181425] border border-[#3a4466] text-[#f3f0e6] px-1"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => handleDeletePlatform(idx)}
+                    className="ml-auto text-[#9fa9c2] hover:text-[#ff5e3a] cursor-pointer"
+                    aria-label={`Delete platform ${idx + 1}`}
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Live Pixel Preview Strip */}
+      <div className="mt-1.5 flex items-center gap-2 bg-[#181425] border border-[#3a4466] px-2 py-1 shrink-0 overflow-x-auto">
+        <span className="font-pixel text-[8px] text-[#9fa9c2] shrink-0">Preview</span>
+        <canvas
+          ref={previewCanvasRef}
+          className="h-10 sm:h-12 w-auto pixelated border border-[#3a4466]/80 shrink-0"
+        />
+      </div>
+
       {/* Main Editor Grid */}
       <div
-        className="mt-2 flex-1 min-h-0 overflow-auto border-2 border-[#3a4466]"
+        className="mt-1.5 flex-1 min-h-0 overflow-auto border-2 border-[#3a4466]"
         style={{ backgroundColor: theme.sky }}
         onContextMenu={(e) => e.preventDefault()}
       >
@@ -320,12 +697,14 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
             row.split('').map((ch, x) => {
               const def = PALETTE_MAP[ch] ?? PALETTE_MAP['.'];
               const isEmpty = ch === '.';
+              const mpMarker = mpMarkers.get(`${x}_${y}`);
               return (
                 <button
                   key={`${x}_${y}`}
                   type="button"
                   onMouseDown={(e) => {
                     e.preventDefault();
+                    strokeSavedRef.current = false;
                     if (e.button === 2) {
                       paintingRef.current = 'erase';
                       applyTileAt(x, y, '.');
@@ -341,14 +720,20 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
                       applyTileAt(x, y, '.');
                     }
                   }}
-                  className="w-[18px] h-[18px] flex items-center justify-center font-mono text-[10px] font-bold leading-none cursor-crosshair transition-none"
+                  className={`w-[18px] h-[18px] flex items-center justify-center font-mono text-[9px] font-bold leading-none cursor-crosshair transition-none ${
+                    mpMarker ? 'ring-1 ring-inset ring-[#64e3ff]' : ''
+                  }`}
                   style={{
-                    backgroundColor: isEmpty ? 'rgba(24,20,37,0.38)' : def.color,
-                    color: isEmpty ? 'rgba(255,255,255,0.16)' : def.textColor,
+                    backgroundColor: isEmpty
+                      ? mpMarker
+                        ? 'rgba(31,66,89,0.72)'
+                        : 'rgba(24,20,37,0.38)'
+                      : def.color,
+                    color: mpMarker ? '#64e3ff' : isEmpty ? 'rgba(255,255,255,0.16)' : def.textColor,
                   }}
-                  title={`${def.label} (${x},${y})`}
+                  title={`${def.label} (${x},${y})${mpMarker ? ` · Platform ${mpMarker}` : ''}`}
                 >
-                  {isEmpty ? '' : def.short}
+                  {isEmpty ? (mpMarker ?? '') : def.short}
                 </button>
               );
             }),
@@ -357,7 +742,7 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
       </div>
 
       {/* Tile Palette */}
-      <div className="mt-2 flex flex-wrap items-center gap-1 shrink-0">
+      <div className="mt-1.5 flex flex-wrap items-center gap-1 shrink-0">
         {PALETTE_TILES.map((t) => {
           const active = selectedTile === t.char;
           return (
@@ -385,7 +770,7 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
       </div>
 
       {/* Saved Library Strip */}
-      <div className="mt-2 pt-1.5 border-t border-[#3a4466] flex items-center gap-1.5 overflow-x-auto shrink-0">
+      <div className="mt-1.5 pt-1.5 border-t border-[#3a4466] flex items-center gap-1.5 overflow-x-auto shrink-0">
         <span className="font-pixel text-[8px] text-[#9fa9c2] shrink-0">Saved:</span>
         {levels.length === 0 ? (
           <span className="text-[10px] text-[#66718c]">No saved levels yet.</span>
@@ -404,7 +789,8 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setDraft({ ...lvl, grid: [...lvl.grid] });
+                    pushHistory(draft);
+                    setDraft(cloneLevel(lvl));
                     flash(`Editing "${lvl.name}"`);
                   }}
                   className="cursor-pointer truncate max-w-[110px]"

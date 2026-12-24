@@ -89,6 +89,24 @@ service cloud.firestore {
       allow delete: if isValidId(playerId) && isOwner(playerId);
     }
 
+    function isValidDailyDateKey(key) {
+      return key is string && key.size() == 10 && key.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidDailyEntry(data) {
+      return data.keys().hasAll(['uid', 'dateKey', 'displayName', 'armorId', 'difficulty', 'score', 'timeSec', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'dateKey', 'displayName', 'armorId', 'difficulty', 'score', 'timeSec', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        isValidDailyDateKey(data.dateKey) &&
+        isValidDisplayName(data.displayName) &&
+        isValidArmor(data.armorId) &&
+        isValidDifficulty(data.difficulty) &&
+        data.score is int && data.score >= 0 && data.score <= 9999999 &&
+        data.timeSec is number && data.timeSec >= 0.5 && data.timeSec <= 36000 &&
+        data.updatedAt == request.time;
+    }
+
     // Endless Tower Leaderboard
     match /endless_scores/{playerId} {
       allow get: if isValidId(playerId) && existing().uid is string;
@@ -99,6 +117,23 @@ service cloud.firestore {
         (incoming().floor > existing().floor || (incoming().floor == existing().floor && incoming().score >= existing().score)) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'armorId', 'difficulty', 'score', 'floor', 'updatedAt']);
       allow delete: if isValidId(playerId) && isOwner(playerId);
+    }
+
+    // Daily Challenge Leaderboard (keyed by YYYY-MM-DD_uid)
+    match /daily_scores/{entryId} {
+      allow get: if isValidId(entryId) && existing().uid is string;
+      allow list: if existing().dateKey is string;
+      allow create: if isValidId(entryId) && isVerifiedUser() &&
+        isValidDailyEntry(incoming()) &&
+        entryId == incoming().dateKey + '_' + request.auth.uid;
+      allow update: if isValidId(entryId) && isVerifiedUser() &&
+        isValidDailyEntry(incoming()) &&
+        entryId == existing().dateKey + '_' + request.auth.uid &&
+        incoming().uid == existing().uid &&
+        incoming().dateKey == existing().dateKey &&
+        incoming().timeSec <= existing().timeSec &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'armorId', 'difficulty', 'score', 'timeSec', 'updatedAt']);
+      allow delete: if isValidId(entryId) && isVerifiedUser() && existing().uid == request.auth.uid;
     }
   }
 }

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { LogIn, LogOut, RefreshCw, Trophy, Upload, X } from 'lucide-react';
+import { getUtcDateKey } from '../game/customLevels';
 import { ARMOR_PALETTES, ArmorPaletteId, getHeroPreviewDataUrl } from '../game/sprites';
 import {
   LeaderboardCategory,
@@ -25,6 +26,7 @@ const TABS: Array<{ id: LeaderboardCategory; label: string }> = [
   { id: 'speedrun', label: 'Speedrun' },
   { id: 'boss_rush', label: 'Boss Rush' },
   { id: 'endless', label: 'Endless Tower' },
+  { id: 'daily', label: 'Daily' },
 ];
 
 function formatSpeedTime(sec: number): string {
@@ -61,18 +63,20 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
     return map;
   }, []);
 
+  const todayUtc = useMemo(() => getUtcDateKey(), []);
+
   const loadCategory = useCallback(async (cat: LeaderboardCategory) => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const data = await fetchLeaderboard(cat);
+      const data = await fetchLeaderboard(cat, cat === 'daily' ? todayUtc : undefined);
       setRows(data);
     } catch {
       setErrorMsg('Unable to load global rankings right now.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [todayUtc]);
 
   useEffect(() => {
     void loadCategory(category);
@@ -114,7 +118,9 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
             <span>Global Ranks</span>
           </h2>
           <p className="mt-1 text-xs text-[#9fa9c2]">
-            Top 20 knights across Campaign Speedrun, Boss Rush, and Endless Tower.
+            {category === 'daily'
+              ? `Today's seeded Daily Challenge (${todayUtc} UTC) · Fastest clears.`
+              : 'Top 20 knights across Speedrun, Boss Rush, Endless Tower, and Daily.'}
           </p>
         </div>
         <button

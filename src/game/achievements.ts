@@ -28,6 +28,8 @@ export interface AchievementState {
   unlocked: Record<string, string>; // id -> ISO date string
   perfectedCoinStages: number[]; // stage indices where 100% coins collected
   foundRelics: number[]; // stage indices where hidden relic discovered
+  practiceDefeatedBosses?: number[]; // boss indices beaten in Practice Arena
+  dashEvadesCount?: number; // career dash evades
 }
 
 export const ACHIEVEMENTS_STORAGE_KEY = 'ember_knight_achievements_v1';
@@ -222,6 +224,69 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     accent: '#ffca3a',
     icon: 'crown',
   },
+  {
+    id: 'practice_nohit',
+    title: 'Arena Ace',
+    description: 'Defeat any boss in Practice Arena without taking damage.',
+    category: 'mastery',
+    points: 300,
+    accent: '#64e3ff',
+    icon: 'shield',
+  },
+  {
+    id: 'practice_all',
+    title: 'Scholar of War',
+    description: 'Defeat all five bosses in the Practice Arena.',
+    category: 'mastery',
+    points: 450,
+    accent: '#fee761',
+    icon: 'crown',
+  },
+  {
+    id: 'forge_clear',
+    title: 'Master Builder',
+    description: 'Clear a custom stage created or imported in Level Forge.',
+    category: 'collection',
+    points: 250,
+    accent: '#7ee072',
+    icon: 'crate',
+  },
+  {
+    id: 'forge_share',
+    title: 'Architect',
+    description: 'Share a custom stage code from Level Forge.',
+    category: 'collection',
+    points: 150,
+    accent: '#ffca3a',
+    icon: 'star',
+  },
+  {
+    id: 'daily_clear',
+    title: 'Daily Challenger',
+    description: 'Complete a seeded Daily Challenge run.',
+    category: 'speed',
+    points: 300,
+    accent: '#3acbe8',
+    icon: 'clock',
+  },
+  {
+    id: 'daily_flawless',
+    title: 'Solar Reflex',
+    description: 'Clear a Daily Challenge without taking damage.',
+    category: 'mastery',
+    points: 450,
+    accent: '#ff9f40',
+    icon: 'flawless',
+  },
+  {
+    id: 'evade_master',
+    title: 'Close Call',
+    description: 'Dash cleanly past 3 enemy threats across your career.',
+    category: 'combat',
+    points: 250,
+    accent: '#64e3ff',
+    icon: 'bolt',
+  },
 ];
 
 export const TOTAL_ACHIEVEMENT_POINTS = ACHIEVEMENTS.reduce((sum, a) => sum + a.points, 0);
@@ -234,12 +299,22 @@ export const EMPTY_ACHIEVEMENT_STATE: AchievementState = {
   unlocked: {},
   perfectedCoinStages: [],
   foundRelics: [],
+  practiceDefeatedBosses: [],
+  dashEvadesCount: 0,
 };
 
 export function loadAchievementState(): AchievementState {
   try {
     const raw = window.localStorage.getItem(ACHIEVEMENTS_STORAGE_KEY);
-    if (!raw) return { unlocked: {}, perfectedCoinStages: [], foundRelics: [] };
+    if (!raw) {
+      return {
+        unlocked: {},
+        perfectedCoinStages: [],
+        foundRelics: [],
+        practiceDefeatedBosses: [],
+        dashEvadesCount: 0,
+      };
+    }
     const parsed = JSON.parse(raw) as Partial<AchievementState>;
     const unlocked: Record<string, string> = {};
     if (parsed.unlocked && typeof parsed.unlocked === 'object') {
@@ -255,9 +330,22 @@ export function loadAchievementState(): AchievementState {
     const foundRelics = Array.isArray(parsed.foundRelics)
       ? [...new Set(parsed.foundRelics.filter((n) => typeof n === 'number' && n >= 0 && n < 5))]
       : [];
-    return { unlocked, perfectedCoinStages, foundRelics };
+    const practiceDefeatedBosses = Array.isArray(parsed.practiceDefeatedBosses)
+      ? [...new Set(parsed.practiceDefeatedBosses.filter((n) => typeof n === 'number' && n >= 0 && n < 5))]
+      : [];
+    const dashEvadesCount =
+      typeof parsed.dashEvadesCount === 'number' && Number.isFinite(parsed.dashEvadesCount)
+        ? Math.max(0, Math.floor(parsed.dashEvadesCount))
+        : 0;
+    return { unlocked, perfectedCoinStages, foundRelics, practiceDefeatedBosses, dashEvadesCount };
   } catch {
-    return { unlocked: {}, perfectedCoinStages: [], foundRelics: [] };
+    return {
+      unlocked: {},
+      perfectedCoinStages: [],
+      foundRelics: [],
+      practiceDefeatedBosses: [],
+      dashEvadesCount: 0,
+    };
   }
 }
 
