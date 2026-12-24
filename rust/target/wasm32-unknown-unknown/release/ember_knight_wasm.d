@@ -1,0 +1,1 @@
+/app/applet/rust/target/wasm32-unknown-unknown/release/ember_knight_wasm.wasm: /app/applet/rust/src/engine.rs /app/applet/rust/src/font.rs /app/applet/rust/src/framebuffer.rs /app/applet/rust/src/levels.rs /app/applet/rust/src/lib.rs /app/applet/rust/src/rng.rs /app/applet/rust/src/sprites.rs /app/applet/rust/src/types.rs

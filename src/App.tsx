@@ -34,7 +34,7 @@ import {
   saveAchievementState,
 } from './game/achievements';
 import { sound } from './game/audio';
-import { GameEngine } from './game/engine';
+import { GameEngine } from './game/rustEngine';
 import {
   sanitizeKnightName,
   submitEndlessScore,

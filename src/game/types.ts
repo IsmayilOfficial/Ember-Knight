@@ -24,6 +24,8 @@ export type EnemyKind = 'slime' | 'bat' | 'beetle' | 'wisp' | 'boss';
 
 export type PickupKind = 'coin' | 'gem' | 'heart' | 'shield' | 'fireball' | 'relic';
 
+export type WeatherKind = 'pollen' | 'dust' | 'snow_squall' | 'rain' | 'ash_embers';
+
 export type TileKind =
   | '.' // Empty
   | '#' // Ground / top grass or themed surface
@@ -227,6 +229,7 @@ export interface LevelTheme {
   bridgeDark: string;
   hasStars: boolean;
   starColor: string;
+  weather: WeatherKind;
   musicIndex: number;
   accentColor: string;
 }

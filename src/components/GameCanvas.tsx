@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { GameEngine } from '../game/engine';
+import { GameEngine } from '../game/rustEngine';
 import type { ArmorPaletteId } from '../game/sprites';
 import type {
   Difficulty,

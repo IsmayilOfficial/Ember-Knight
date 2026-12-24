@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
+    "build:rust": "bash scripts/build-rust.sh",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
