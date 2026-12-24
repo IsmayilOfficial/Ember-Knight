@@ -14,6 +14,7 @@ import {
   Redo2,
   RefreshCw,
   Save,
+  Search,
   Trash2,
   Undo2,
   X,
@@ -111,6 +112,9 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
   const [galleryRows, setGalleryRows] = useState<CommunityLevelRow[]>([]);
   const [galleryLoading, setGalleryLoading] = useState(false);
   const [gallerySort, setGallerySort] = useState<'popular' | 'newest'>('popular');
+  const [gallerySearch, setGallerySearch] = useState('');
+  const [galleryThemeFilter, setGalleryThemeFilter] = useState<number | 'all'>('all');
+  const [galleryCreatorFilter, setGalleryCreatorFilter] = useState<string | null>(null);
   const [publishDiff, setPublishDiff] = useState<CommunityDifficulty>('normal');
   const [publishing, setPublishing] = useState(false);
   const [likedIds, setLikedIds] = useState<Set<string>>(() => new Set());
@@ -443,15 +447,59 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
     }
   };
 
-  const sortedGallery = useMemo(() => {
-    const copy = [...galleryRows];
-    if (gallerySort === 'popular') {
-      copy.sort((a, b) => b.likes - a.likes || b.plays - a.plays || b.createdAtMs - a.createdAtMs);
-    } else {
-      copy.sort((a, b) => b.createdAtMs - a.createdAtMs);
+  const creatorCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const row of galleryRows) {
+      map[row.authorName] = (map[row.authorName] ?? 0) + 1;
     }
-    return copy;
-  }, [galleryRows, gallerySort]);
+    return map;
+  }, [galleryRows]);
+
+  const sortedGallery = useMemo(() => {
+    const q = gallerySearch.trim().toLowerCase();
+    const filtered = galleryRows.filter((row) => {
+      if (galleryThemeFilter !== 'all' && row.themeIndex !== galleryThemeFilter) return false;
+      if (galleryCreatorFilter && row.authorName !== galleryCreatorFilter) return false;
+      if (
+        q &&
+        !row.name.toLowerCase().includes(q) &&
+        !row.authorName.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    if (gallerySort === 'popular') {
+      filtered.sort((a, b) => b.likes - a.likes || b.plays - a.plays || b.createdAtMs - a.createdAtMs);
+    } else {
+      filtered.sort((a, b) => b.createdAtMs - a.createdAtMs);
+    }
+    return filtered;
+  }, [galleryRows, gallerySort, gallerySearch, galleryThemeFilter, galleryCreatorFilter]);
+
+  const markerCounts = useMemo(() => {
+    let p = 0;
+    let k = 0;
+    let m = 0;
+    let x = 0;
+    let g = 0;
+    for (const row of draft.grid) {
+      for (let i = 0; i < row.length; i++) {
+        const ch = row[i];
+        if (ch === 'P') p += 1;
+        else if (ch === 'K') k += 1;
+        else if (ch === 'M') m += 1;
+        else if (ch === 'X') x += 1;
+        else if (ch === 'G') g += 1;
+      }
+    }
+    return { p, k, m, x, g };
+  }, [draft.grid]);
+
+  const themeBossName =
+    (['Crown Golem', 'Dune Colossus', 'Frost Warden', 'Citadel Overlord', 'Obsidian Wyrm'] as const)[
+      draft.themeIndex % 5
+    ] ?? 'Crown Golem';
 
   const movingPlatforms = draft.movingPlatforms ?? [];
 
@@ -655,7 +703,7 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
 
       {/* Community Gallery Drawer */}
       {showGallery && (
-        <div className="mt-1.5 p-2 bg-[#181425] border border-[#7ee072]/60 shrink-0 max-h-48 overflow-y-auto text-[10px]">
+        <div className="mt-1.5 p-2 bg-[#181425] border border-[#7ee072]/60 shrink-0 max-h-56 overflow-y-auto text-[10px]">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
             <div className="flex items-center gap-2">
               <span className="font-pixel text-[8px] text-[#7ee072]">Community Forge Gallery</span>
@@ -689,17 +737,77 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Search, Theme Filter & Creator Tag Reset */}
+          <div className="flex flex-wrap items-center gap-1.5 mb-2">
+            <div className="relative flex-1 min-w-[140px]">
+              <Search className="w-3 h-3 text-[#6e7994] absolute left-1.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={gallerySearch}
+                onChange={(e) => setGallerySearch(e.target.value)}
+                placeholder="Search stages or creators..."
+                className="w-full bg-[#121521] border border-[#3a4466] focus:border-[#7ee072] pl-5 pr-2 py-0.5 text-[10px] text-[#f3f0e6] placeholder:text-[#6e7994] outline-none"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setGalleryThemeFilter('all')}
+                className={`px-1.5 py-0.5 text-[9px] border cursor-pointer ${
+                  galleryThemeFilter === 'all'
+                    ? 'bg-[#7ee072] text-[#181425] border-[#7ee072] font-bold'
+                    : 'bg-[#121521] text-[#9fa9c2] border-[#3a4466] hover:text-[#f3f0e6]'
+                }`}
+              >
+                All
+              </button>
+              {EDITOR_THEMES.map((t) => (
+                <button
+                  key={t.index}
+                  type="button"
+                  onClick={() => setGalleryThemeFilter(t.index)}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] border cursor-pointer ${
+                    galleryThemeFilter === t.index
+                      ? 'bg-[#2f3959] text-[#fee761] border-[#fee761]'
+                      : 'bg-[#121521] text-[#9fa9c2] border-[#3a4466] hover:text-[#f3f0e6]'
+                  }`}
+                >
+                  <span
+                    className="w-1.5 h-1.5 shrink-0"
+                    style={{ backgroundColor: t.ground }}
+                  />
+                  <span>{t.name.split(' ')[0]}</span>
+                </button>
+              ))}
+            </div>
+            {galleryCreatorFilter && (
+              <button
+                type="button"
+                onClick={() => setGalleryCreatorFilter(null)}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] bg-[#262f5c] text-[#64e3ff] border border-[#64e3ff]/60 cursor-pointer"
+              >
+                <span>Creator: {galleryCreatorFilter}</span>
+                <X className="w-2.5 h-2.5" />
+              </button>
+            )}
+          </div>
+
           {galleryLoading ? (
             <div className="py-3 text-center text-[#8c97b3]">Loading community stages...</div>
           ) : sortedGallery.length === 0 ? (
             <div className="py-3 text-center text-[#8c97b3]">
-              No published stages yet. Sign in and publish yours!
+              {galleryRows.length === 0
+                ? 'No published stages yet. Sign in and publish yours!'
+                : 'No stages match your search or theme filter.'}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
               {sortedGallery.map((row) => {
                 const th = EDITOR_THEMES[row.themeIndex % EDITOR_THEMES.length];
                 const isMine = Boolean(user && user.uid === row.uid);
+                const createdCount = creatorCounts[row.authorName] ?? 1;
+                const creatorTier = createdCount >= 3 ? 'Veteran' : createdCount >= 2 ? 'Builder' : 'Creator';
                 return (
                   <div
                     key={row.id}
@@ -724,8 +832,21 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
                           {row.difficulty}
                         </span>
                       </div>
-                      <div className="text-[9px] text-[#8c97b3] truncate">
-                        by {row.authorName} · {th.name} · {row.plays} plays
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[9px] text-[#8c97b3]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setGalleryCreatorFilter((curr) =>
+                              curr === row.authorName ? null : row.authorName,
+                            )
+                          }
+                          title={`Filter levels by ${row.authorName} (${createdCount} published)`}
+                          className="inline-flex items-center gap-1 px-1 py-0 bg-[#1a2030] hover:bg-[#262f5c] border border-[#64e3ff]/40 text-[#64e3ff] cursor-pointer"
+                        >
+                          <span>{creatorTier}</span>
+                          <span className="text-[#f3f0e6]">{row.authorName}</span>
+                        </button>
+                        <span>· {th.name.split(' ')[0]} · {row.plays} plays</span>
                       </div>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
@@ -1029,6 +1150,42 @@ export const LevelEditorModal: React.FC<LevelEditorModalProps> = ({
             }),
           )}
         </div>
+      </div>
+
+      {/* Quick-Place Bosses, Checkpoints & Key Objectives */}
+      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[9px] shrink-0 bg-[#181425] border border-[#3a4466] px-2 py-1">
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="font-pixel text-[8px] text-[#9fa9c2] mr-1">Key Markers:</span>
+          {(
+            [
+              { ch: 'P', label: `Spawn (${markerCounts.p})`, accent: '#64e3ff' },
+              { ch: 'K', label: `Checkpoint (${markerCounts.k})`, accent: '#38b764' },
+              { ch: 'M', label: `Guardian (${markerCounts.m})`, accent: '#ffbe0b' },
+              { ch: 'X', label: `Boss: ${themeBossName} (${markerCounts.x})`, accent: '#ff6e4a' },
+              { ch: 'G', label: `Goal (${markerCounts.g})`, accent: '#fee761' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.ch}
+              type="button"
+              onClick={() => setSelectedTile(item.ch)}
+              className={`px-1.5 py-0.5 border cursor-pointer ${
+                selectedTile === item.ch
+                  ? 'bg-[#2f3959] text-[#fffdf7]'
+                  : 'bg-[#121521] text-[#cbd2e1] hover:bg-[#1e2436]'
+              }`}
+              style={{ borderColor: selectedTile === item.ch ? item.accent : `${item.accent}66` }}
+            >
+              <span className="font-mono font-bold mr-1" style={{ color: item.accent }}>
+                {item.ch}
+              </span>
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <span className="text-[#8c97b3] hidden lg:inline">
+          Click grid to place · Theme boss auto-matches biome
+        </span>
       </div>
 
       {/* Tile Palette */}

@@ -314,6 +314,7 @@ export type GameMilestoneEvent =
   | { type: 'dash_evaded' }
   | { type: 'pogo_bounce' }
   | { type: 'dash_strike_hit' }
+  | { type: 'projectile_parried' }
   | {
       type: 'boss_defeated';
       damageTakenDuringBoss: number;
@@ -369,5 +370,13 @@ export interface SavedProgress {
   bestEndlessFloor: number;
   bestEndlessScore: number;
   dailyBestTimes?: Record<string, number>;
+  emberShards?: number;
+  metaUpgrades?: {
+    vitality: number;
+    emberFlask: number;
+    keenBlade: number;
+    swiftGreaves: number;
+    aegisWard: number;
+  };
   keyBindings: KeyBindings;
 }

@@ -43,6 +43,13 @@ interface EmberWasmExports extends WebAssembly.Exports {
   engine_get_state: () => number;
   engine_grant_relic: (relicId: number) => void;
   engine_clear_relics: () => void;
+  engine_set_meta_upgrades: (
+    bonusHp: number,
+    bonusFb: number,
+    bonusDmg: number,
+    dashLv: number,
+    startShield: number,
+  ) => void;
 }
 
 const STATE_BY_ID: GameState[] = [
@@ -299,6 +306,26 @@ export class GameEngine {
 
   public clearRelics(): void {
     this.withWasm((w) => w.engine_clear_relics(), true);
+  }
+
+  public setMetaUpgrades(upgrades: {
+    vitality: number;
+    emberFlask: number;
+    keenBlade: number;
+    swiftGreaves: number;
+    aegisWard: number;
+  }): void {
+    this.withWasm(
+      (w) =>
+        w.engine_set_meta_upgrades(
+          upgrades.vitality,
+          upgrades.emberFlask,
+          upgrades.keenBlade,
+          upgrades.swiftGreaves,
+          upgrades.aegisWard > 0 ? 1 : 0,
+        ),
+      false,
+    );
   }
 
   public getState(): GameState {

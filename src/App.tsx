@@ -7,6 +7,7 @@ import {
   ArrowUp,
   Award,
   Feather,
+  Flame,
   Gamepad2,
   Hammer,
   Lock,
@@ -25,12 +26,18 @@ import {
 } from 'lucide-react';
 import { BadgeIcon } from './components/BadgeIcon';
 import { BadgesModal } from './components/BadgesModal';
+import { CampfireHubModal } from './components/CampfireHubModal';
 import { DEFAULT_KEY_BINDINGS, GameCanvas } from './components/GameCanvas';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { LevelEditorModal } from './components/LevelEditorModal';
 import { PracticeModal } from './components/PracticeModal';
 import { RelicIcon, RelicShrineModal } from './components/RelicShrineModal';
 import { VictoryCelebration } from './components/VictoryCelebration';
+import {
+  DEFAULT_META_UPGRADES,
+  MetaUpgrades,
+  sanitizeMetaUpgrades,
+} from './game/campfire';
 import { RELIC_MAP, RelicDef, rollShrineChoices } from './game/relics';
 import {
   CustomLevelData,
@@ -95,6 +102,8 @@ const DEFAULT_PROGRESS: SavedProgress = {
   bestEndlessFloor: 0,
   bestEndlessScore: 0,
   dailyBestTimes: {},
+  emberShards: 0,
+  metaUpgrades: { ...DEFAULT_META_UPGRADES },
   keyBindings: DEFAULT_KEY_BINDINGS,
 };
 
@@ -142,6 +151,11 @@ function loadProgress(): SavedProgress {
         parsed.dailyBestTimes && typeof parsed.dailyBestTimes === 'object'
           ? parsed.dailyBestTimes
           : {},
+      emberShards:
+        typeof parsed.emberShards === 'number' && Number.isFinite(parsed.emberShards)
+          ? Math.max(0, Math.floor(parsed.emberShards))
+          : 0,
+      metaUpgrades: sanitizeMetaUpgrades(parsed.metaUpgrades),
       keyBindings: sanitizeBindings(parsed.keyBindings),
     };
   } catch {
@@ -249,7 +263,11 @@ export default function App() {
     prevBest: number | null;
     newTime: number;
   } | null>(null);
-  const [activeModal, setActiveModal] = useState<'stages' | 'ranks' | 'badges' | 'controls' | 'editor' | 'practice' | null>(null);
+  const [activeModal, setActiveModal] = useState<'stages' | 'ranks' | 'badges' | 'controls' | 'editor' | 'practice' | 'campfire' | null>(null);
+  const [emberShards, setEmberShards] = useState<number>(initialProgress.current.emberShards ?? 0);
+  const [metaUpgrades, setMetaUpgrades] = useState<MetaUpgrades>(() =>
+    sanitizeMetaUpgrades(initialProgress.current.metaUpgrades),
+  );
   const [customLevels, setCustomLevels] = useState<CustomLevelData[]>(() => loadSavedCustomLevels());
   const [activeCustomLevelId, setActiveCustomLevelId] = useState<string | null>(null);
   const [lastPracticeBoss, setLastPracticeBoss] = useState<{ index: number; fullPower: boolean }>({
@@ -419,6 +437,8 @@ export default function App() {
           bestEndlessFloor: patch.bestEndlessFloor ?? bestEndlessFloor,
           bestEndlessScore: patch.bestEndlessScore ?? bestEndlessScore,
           dailyBestTimes: patch.dailyBestTimes ?? dailyBestTimes,
+          emberShards: patch.emberShards ?? emberShards,
+          metaUpgrades: patch.metaUpgrades ?? metaUpgrades,
           keyBindings: patch.keyBindings ?? keyBindings,
         };
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
@@ -444,6 +464,8 @@ export default function App() {
       bestEndlessFloor,
       bestEndlessScore,
       dailyBestTimes,
+      emberShards,
+      metaUpgrades,
       keyBindings,
     ],
   );
@@ -505,6 +527,8 @@ export default function App() {
       bestEndlessFloor,
       bestEndlessScore,
       dailyBestTimes,
+      emberShards,
+      metaUpgrades,
       keyBindings,
     });
   }, [
@@ -525,9 +549,16 @@ export default function App() {
     bestEndlessFloor,
     bestEndlessScore,
     dailyBestTimes,
+    emberShards,
+    metaUpgrades,
     keyBindings,
     persistProgress,
   ]);
+
+  // Keep Rust engine in sync with Campfire Hub upgrades
+  useEffect(() => {
+    engineRef.current?.setMetaUpgrades(metaUpgrades);
+  }, [metaUpgrades]);
 
   // Listen for new custom keybinding when user is remapping a control
   useEffect(() => {
@@ -623,6 +654,7 @@ export default function App() {
         }
         break;
       case 'boss_defeated':
+        setEmberShards((s) => s + (event.isFinalBoss ? 50 : 35));
         if (event.bossVariant === 'citadel') {
           tryUnlock('crown_slayer');
         }
@@ -635,6 +667,7 @@ export default function App() {
         }
         break;
       case 'boss_rush_cleared': {
+        setEmberShards((s) => s + 80);
         tryUnlock('boss_rusher');
         const prevBest = bossRushBestRef.current;
         setLastBossRushPrevBest({ prevBest, newTime: event.totalTime });
@@ -651,6 +684,7 @@ export default function App() {
         break;
       }
       case 'endless_floor_reached':
+        setEmberShards((s) => s + 10);
         if (event.floor >= 5) tryUnlock('tower_climber');
         setBestEndlessFloor((curr) => Math.max(curr, event.floor));
         setBestEndlessScore((curr) => Math.max(curr, event.score));
@@ -665,9 +699,11 @@ export default function App() {
         }
         break;
       case 'custom_stage_cleared':
+        setEmberShards((s) => s + 15);
         tryUnlock('forge_clear');
         break;
       case 'daily_cleared': {
+        setEmberShards((s) => s + 45);
         tryUnlock('daily_clear');
         if (event.damageTaken === 0) tryUnlock('daily_flawless');
         const dateKey = event.dateKey || getUtcDateKey();
@@ -704,6 +740,12 @@ export default function App() {
         break;
       }
       case 'stage_cleared': {
+        const bonusShards =
+          25 +
+          (event.clearRank === 'S' ? 15 : 0) +
+          (event.difficulty === 'hard' ? 15 : 0) +
+          (event.newGamePlus ? 20 : 0);
+        setEmberShards((s) => s + bonusShards);
         setCampaignShrinePicked(false);
         if (event.stageIndex + 1 >= event.stageCount) {
           setCampaignCleared(true);
@@ -805,7 +847,21 @@ export default function App() {
   const handleEngineReady = useCallback((engine: GameEngine) => {
     engineRef.current = engine;
     engine.setHighScore(initialProgress.current.highScore);
+    engine.setMetaUpgrades(sanitizeMetaUpgrades(initialProgress.current.metaUpgrades));
   }, []);
+
+  const handleBuyUpgrade = useCallback(
+    (key: keyof MetaUpgrades, cost: number) => {
+      setEmberShards((curr) => {
+        if (curr < cost) return curr;
+        sound.unlock();
+        sound.playPowerup();
+        setMetaUpgrades((prev) => ({ ...prev, [key]: prev[key] + 1 }));
+        return curr - cost;
+      });
+    },
+    [],
+  );
 
   const toggleSfx = useCallback(() => {
     sound.unlock();
@@ -1033,6 +1089,12 @@ export default function App() {
             className="hover:text-[#f3f0e6] transition-colors whitespace-nowrap shrink-0"
           >
             Stages
+          </button>
+          <button
+            onClick={() => setActiveModal('campfire')}
+            className="hover:text-[#ff9f40] transition-colors whitespace-nowrap shrink-0"
+          >
+            Campfire
           </button>
           <button
             onClick={() => setActiveModal('ranks')}
@@ -1491,6 +1553,17 @@ export default function App() {
                     onClick={() => {
                       sound.unlock();
                       sound.playSelect();
+                      setActiveModal('campfire');
+                    }}
+                    className="pixel-button inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[10px] sm:text-[11px] bg-[#36201a] hover:bg-[#4a2b22] text-[#ff9f40] border-2 border-[#ff9f40]/85 shadow-[0_4px_0_#1a0f0c] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Flame className="w-3.5 h-3.5" />
+                    <span>Campfire</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      sound.unlock();
+                      sound.playSelect();
                       setActiveModal('practice');
                     }}
                     className="pixel-button inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[10px] sm:text-[11px] bg-[#262f5c] hover:bg-[#34407a] text-[#64e3ff] border-2 border-[#64e3ff]/80 shadow-[0_4px_0_#131830] whitespace-nowrap shrink-0 cursor-pointer"
@@ -1512,6 +1585,8 @@ export default function App() {
                 </div>
 
                 <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2.5 text-xs text-[#f4f0e8]/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+                  <span className="text-[#ff9f40]">Shards: {emberShards}</span>
+                  <span aria-hidden="true">·</span>
                   <span>High Score: {hud.highScore.toLocaleString()}</span>
                   <span aria-hidden="true">·</span>
                   <span>
@@ -2117,6 +2192,27 @@ export default function App() {
                 difficulty={difficulty}
                 onChangeDifficulty={setDifficulty}
                 onStartPractice={handleStartPractice}
+                onClose={() => setActiveModal(null)}
+              />
+            )}
+
+            {/* Modal: Campfire Hub (NPCs & Ember Shard Upgrades) */}
+            {activeModal === 'campfire' && (
+              <CampfireHubModal
+                emberShards={emberShards}
+                upgrades={metaUpgrades}
+                highScore={hud.highScore}
+                bestEndlessFloor={bestEndlessFloor}
+                unlockedBadges={Object.keys(achievements.unlocked).length}
+                totalBadges={ACHIEVEMENTS.length}
+                onBuyUpgrade={handleBuyUpgrade}
+                onOpenStages={() => setActiveModal('stages')}
+                onOpenPractice={() => setActiveModal('practice')}
+                onOpenEditor={() => setActiveModal('editor')}
+                onPlayDaily={() => {
+                  setSelectedMode('daily');
+                  launchSelectedMode('daily');
+                }}
                 onClose={() => setActiveModal(null)}
               />
             )}

@@ -1,7 +1,7 @@
 use crate::framebuffer::Framebuffer;
 use crate::levels::{boss_rush_level, campaign_level, generate_daily_level, generate_endless_floor, theme as level_theme, BOSS_RUSH_COUNT, CAMPAIGN_COUNT};
 use crate::rng::Rng;
-use crate::sprites::{draw_boss_sprite, draw_sprite};
+use crate::sprites::{draw_boss_sprite, draw_boss_sprite_flash, draw_sprite, draw_sprite_flash};
 use crate::types::*;
 
 const GRAVITY: f32 = 560.0;
@@ -21,6 +21,17 @@ const DASH_SPEED: f32 = 248.0;
 const WALL_SLIDE_MAX_FALL: f32 = 48.0;
 const WALL_JUMP_VX: f32 = 138.0;
 const WALL_JUMP_VY: f32 = -218.0;
+
+struct SlashTrail {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    facing: f32,
+    kind: u8, // 0=normal, 1=down, 2=dash-strike
+    life: f32,
+    max_life: f32,
+}
 
 pub struct GameEngine {
     pub fb: Framebuffer,
@@ -110,6 +121,12 @@ pub struct GameEngine {
     daily_date_yyyymmdd: u32,
     active_relics: u32,
     vampiric_kills: u32,
+    slash_trails: Vec<SlashTrail>,
+    meta_bonus_hp: i32,
+    meta_bonus_fireballs: u32,
+    meta_bonus_damage: i32,
+    meta_dash_cd_mult: f32,
+    meta_start_shield: bool,
 }
 
 impl GameEngine {
@@ -232,6 +249,12 @@ impl GameEngine {
             daily_date_yyyymmdd: 20261224,
             active_relics: 0,
             vampiric_kills: 0,
+            slash_trails: Vec::new(),
+            meta_bonus_hp: 0,
+            meta_bonus_fireballs: 0,
+            meta_bonus_damage: 0,
+            meta_dash_cd_mult: 1.0,
+            meta_start_shield: false,
         };
         engine.init_backdrop_props();
         engine.load_stage(0, true);
@@ -412,6 +435,25 @@ impl GameEngine {
         self.active_relics = 0;
         self.vampiric_kills = 0;
         self.emit_hud();
+    }
+
+    pub fn set_meta_upgrades(
+        &mut self,
+        bonus_hp: i32,
+        bonus_fb: u32,
+        bonus_dmg: i32,
+        dash_lv: u8,
+        start_shield: bool,
+    ) {
+        self.meta_bonus_hp = bonus_hp.clamp(0, 2);
+        self.meta_bonus_fireballs = bonus_fb.min(2);
+        self.meta_bonus_damage = bonus_dmg.clamp(0, 1);
+        self.meta_dash_cd_mult = match dash_lv {
+            2 => 0.72,
+            1 => 0.85,
+            _ => 1.0,
+        };
+        self.meta_start_shield = start_shield;
     }
 
     pub fn start_new_game(&mut self, start_stage: usize) {
@@ -1112,11 +1154,20 @@ impl GameEngine {
             });
         }
 
+        self.slash_trails.clear();
         self.total_enemies_in_stage = self.enemies.len() as u32;
-        let max_hp = if self.difficulty == Difficulty::Hard { 2 } else { 3 };
+        let use_meta = !is_title_preview && self.mode != GameMode::Daily;
+        let base_max_hp = if self.difficulty == Difficulty::Hard { 2 } else { 3 };
+        let max_hp = base_max_hp + if use_meta { self.meta_bonus_hp } else { 0 };
         let (hp, has_shield, fireball_charges) = match preserve_carry {
             Some((c_hp, c_sh, c_fb)) => (c_hp.max(1).min(max_hp), c_sh, c_fb),
-            None => (max_hp, false, if self.new_game_plus { 1 } else { 0 }),
+            None => (
+                max_hp,
+                use_meta && self.meta_start_shield,
+                ((if self.new_game_plus { 1 } else { 0 })
+                    + if use_meta { self.meta_bonus_fireballs as i32 } else { 0 })
+                    .min(9),
+            ),
         };
 
         self.player = Player {
@@ -1491,6 +1542,14 @@ impl GameEngine {
         if self.player.attack_timer > 0.0 {
             self.player.attack_timer -= dt;
         }
+        let mut ti = self.slash_trails.len();
+        while ti > 0 {
+            ti -= 1;
+            self.slash_trails[ti].life -= dt;
+            if self.slash_trails[ti].life <= 0.0 {
+                self.slash_trails.remove(ti);
+            }
+        }
         if self.player.down_slash_timer > 0.0 {
             self.player.down_slash_timer = (self.player.down_slash_timer - dt).max(0.0);
         }
@@ -1522,8 +1581,10 @@ impl GameEngine {
                 self.player.facing = move_dir;
             }
             let has_storm = self.has_relic(3);
+            let meta_cd = if self.mode != GameMode::Daily { self.meta_dash_cd_mult } else { 1.0 };
             self.player.dash_timer = DASH_DURATION;
-            self.player.dash_cooldown = if has_storm { DASH_COOLDOWN * 0.7 } else { DASH_COOLDOWN };
+            self.player.dash_cooldown =
+                (if has_storm { DASH_COOLDOWN * 0.7 } else { DASH_COOLDOWN }) * meta_cd;
             if !self.player.grounded {
                 self.player.can_air_dash = false;
             }
@@ -1661,6 +1722,17 @@ impl GameEngine {
                 self.player.attack_timer = 0.18;
                 self.player.attack_cooldown = 0.28;
                 self.push_sfx("dash_strike");
+                let (tsx, tsy, tsw, tsh) = self.get_slash_rect();
+                self.slash_trails.push(SlashTrail {
+                    x: tsx,
+                    y: tsy,
+                    w: tsw,
+                    h: tsh,
+                    facing: self.player.facing,
+                    kind: 2,
+                    life: 0.18,
+                    max_life: 0.18,
+                });
                 let sx = self.player.x + if self.player.facing > 0.0 { self.player.w + 4.0 } else { -4.0 };
                 self.spawn_burst(sx, self.player.y + self.player.h / 2.0, Color::hex(0xfee761), 8, 95.0, 25.0);
             } else if !self.player.grounded && self.input.down {
@@ -1669,12 +1741,34 @@ impl GameEngine {
                 self.player.attack_timer = 0.17;
                 self.player.attack_cooldown = 0.24;
                 self.player.pogo_bounced_this_swing = false;
+                let (tsx, tsy, tsw, tsh) = self.get_slash_rect();
+                self.slash_trails.push(SlashTrail {
+                    x: tsx,
+                    y: tsy,
+                    w: tsw,
+                    h: tsh,
+                    facing: self.player.facing,
+                    kind: 1,
+                    life: 0.16,
+                    max_life: 0.16,
+                });
                 self.push_sfx("slash");
             } else {
                 self.player.down_slash_timer = 0.0;
                 self.player.dash_strike_timer = 0.0;
                 self.player.attack_timer = 0.16;
                 self.player.attack_cooldown = 0.28;
+                let (tsx, tsy, tsw, tsh) = self.get_slash_rect();
+                self.slash_trails.push(SlashTrail {
+                    x: tsx,
+                    y: tsy,
+                    w: tsw,
+                    h: tsh,
+                    facing: self.player.facing,
+                    kind: 0,
+                    life: 0.16,
+                    max_life: 0.16,
+                });
                 if self.player.vx.abs() < 120.0 {
                     self.player.vx += self.player.facing * 52.0;
                 }
@@ -2010,7 +2104,10 @@ impl GameEngine {
         let (sx, sy, sw, sh) = self.get_slash_rect();
         let mut pogo_hit = false;
         let is_dash_strike = self.player.dash_strike_timer > 0.0;
-        let slash_damage = (if is_dash_strike { 2 } else { 1 }) + if self.has_relic(5) { 1 } else { 0 };
+        let meta_dmg = if self.mode != GameMode::Daily { self.meta_bonus_damage } else { 0 };
+        let slash_damage = (if is_dash_strike { 2 } else { 1 })
+            + if self.has_relic(5) { 1 } else { 0 }
+            + meta_dmg;
 
         let mut broken_crates = Vec::new();
         for i in 0..self.crates.len() {
@@ -2054,6 +2151,34 @@ impl GameEngine {
                 self.spawn_burst(ex, ey, Color::hex(0x64e3ff), 10, 95.0, 110.0);
                 self.push_event(r#"{"e":"ms","type":"dash_strike_hit"}"#.to_string());
             }
+        }
+
+        // Deflect / parry incoming enemy projectiles with sword slash
+        let mut parried_any = false;
+        let facing_dir = self.player.facing;
+        for pi in 0..self.projectiles.len() {
+            let pr = &mut self.projectiles[pi];
+            if !pr.from_player && rects_overlap(sx, sy, sw, sh, pr.x, pr.y, pr.w, pr.h) {
+                let px = pr.x + pr.w / 2.0;
+                let py = pr.y + pr.h / 2.0;
+                pr.from_player = true;
+                pr.vx = if pr.vx.abs() > 15.0 { -pr.vx * 1.45 } else { facing_dir * 185.0 };
+                pr.vy = if pr.ground_hugging { -35.0 } else { -pr.vy * 0.45 };
+                pr.life = 1.4;
+                pr.color = Color::hex(0x64e3ff);
+                parried_any = true;
+                pogo_hit = true;
+                self.spawn_burst(px, py, Color::hex(0xfffdf7), 7, 105.0, 60.0);
+                self.spawn_burst(px, py, Color::hex(0x64e3ff), 8, 90.0, 45.0);
+                self.add_score(50, px, py - 6.0, Color::hex(0x64e3ff));
+                self.spawn_floating_text(px, py - 10.0, "PARRY!", Color::hex(0xfffdf7));
+            }
+        }
+        if parried_any {
+            self.hitstop_timer = self.hitstop_timer.max(0.055);
+            self.shake(0.09, 1.8);
+            self.push_sfx("pogo");
+            self.push_event(r#"{"e":"ms","type":"projectile_parried"}"#.to_string());
         }
 
         if self.player.down_slash_timer > 0.0 && !self.player.pogo_bounced_this_swing {
@@ -3476,7 +3601,10 @@ impl GameEngine {
         let boss_hp = boss.map_or(0, |b| b.hp);
         let boss_max_hp = boss.map_or(0, |b| b.max_hp);
         let boss_name = boss.map_or("Crown Golem", |b| b.boss_name);
-        let dash_pct = (1.0 - self.player.dash_cooldown / DASH_COOLDOWN).clamp(0.0, 1.0);
+        let effective_dash_cd =
+            (if self.has_relic(3) { DASH_COOLDOWN * 0.7 } else { DASH_COOLDOWN })
+                * if self.mode != GameMode::Daily { self.meta_dash_cd_mult } else { 1.0 };
+        let dash_pct = (1.0 - self.player.dash_cooldown / effective_dash_cd.max(0.1)).clamp(0.0, 1.0);
         let is_dashing = self.player.dash_timer > 0.0;
 
         let mut relics_json = String::with_capacity(24);
@@ -3825,49 +3953,39 @@ impl GameEngine {
             if !e.alive {
                 continue;
             }
-            if e.hurt_timer > 0.0 && ((self.time * 30.0) as i32) % 2 == 0 {
-                continue;
-            }
+            let flash_white = e.hurt_timer > 0.09;
             let frame = (e.anim_timer as usize) % 2;
             let ex = e.x.round() as i32;
             let ey = e.y.round() as i32;
             match e.kind {
-                EnemyKind::Slime => draw_sprite(
-                    &mut self.fb,
-                    if frame == 0 { "slime_0" } else { "slime_1" },
-                    ex - 1,
-                    ey - 2,
-                    e.dir < 0.0,
-                    255,
-                    None,
-                ),
-                EnemyKind::Bat => draw_sprite(
-                    &mut self.fb,
-                    if frame == 0 { "bat_0" } else { "bat_1" },
-                    ex - 1,
-                    ey - 1,
-                    e.dir > 0.0,
-                    255,
-                    None,
-                ),
-                EnemyKind::Beetle => draw_sprite(
-                    &mut self.fb,
-                    if frame == 0 { "beetle_0" } else { "beetle_1" },
-                    ex - 1,
-                    ey - 2,
-                    e.dir < 0.0,
-                    255,
-                    None,
-                ),
-                EnemyKind::Wisp => draw_sprite(
-                    &mut self.fb,
-                    if frame == 0 { "wisp_0" } else { "wisp_1" },
-                    ex - 1,
-                    ey - 1,
-                    false,
-                    255,
-                    None,
-                ),
+                EnemyKind::Slime => {
+                    let sp = if frame == 0 { "slime_0" } else { "slime_1" };
+                    draw_sprite(&mut self.fb, sp, ex - 1, ey - 2, e.dir < 0.0, 255, None);
+                    if flash_white {
+                        draw_sprite_flash(&mut self.fb, sp, ex - 1, ey - 2, e.dir < 0.0, Color::hex(0xfffdf7), 220);
+                    }
+                }
+                EnemyKind::Bat => {
+                    let sp = if frame == 0 { "bat_0" } else { "bat_1" };
+                    draw_sprite(&mut self.fb, sp, ex - 1, ey - 1, e.dir > 0.0, 255, None);
+                    if flash_white {
+                        draw_sprite_flash(&mut self.fb, sp, ex - 1, ey - 1, e.dir > 0.0, Color::hex(0xfffdf7), 220);
+                    }
+                }
+                EnemyKind::Beetle => {
+                    let sp = if frame == 0 { "beetle_0" } else { "beetle_1" };
+                    draw_sprite(&mut self.fb, sp, ex - 1, ey - 2, e.dir < 0.0, 255, None);
+                    if flash_white {
+                        draw_sprite_flash(&mut self.fb, sp, ex - 1, ey - 2, e.dir < 0.0, Color::hex(0xfffdf7), 220);
+                    }
+                }
+                EnemyKind::Wisp => {
+                    let sp = if frame == 0 { "wisp_0" } else { "wisp_1" };
+                    draw_sprite(&mut self.fb, sp, ex - 1, ey - 1, false, 255, None);
+                    if flash_white {
+                        draw_sprite_flash(&mut self.fb, sp, ex - 1, ey - 1, false, Color::hex(0xfffdf7), 220);
+                    }
+                }
                 EnemyKind::Boss => {
                     if e.boss_phase == BossPhase::Telegraph {
                         let wx = (e.x + e.w / 2.0).round() as i32;
@@ -3888,6 +4006,18 @@ impl GameEngine {
                         self.fb.fill_rect(wx - 1, wy + 6, 3, 2, pulse_c);
                     }
                     draw_boss_sprite(&mut self.fb, e.boss_variant, frame, ex - 2, ey - 2, e.dir > 0.0);
+                    if flash_white {
+                        draw_boss_sprite_flash(
+                            &mut self.fb,
+                            e.boss_variant,
+                            frame,
+                            ex - 2,
+                            ey - 2,
+                            e.dir > 0.0,
+                            Color::hex(0xfffdf7),
+                            215,
+                        );
+                    }
                 }
             }
         }
@@ -4472,6 +4602,33 @@ impl GameEngine {
             self.fb.fill_rect_alpha(ox - 1, oy - 1, 2, 2, Color::hex(0xd6faff), a);
         }
 
+        // Translucent fading sword smear after-images behind the blade
+        for tr in &self.slash_trails {
+            let ratio = (tr.life / tr.max_life).clamp(0.0, 1.0);
+            let a = (ratio * 135.0) as u8;
+            let tx = tr.x.round() as i32;
+            let ty = tr.y.round() as i32;
+            let tw = tr.w as i32;
+            if tr.kind == 1 {
+                self.fb.fill_rect_alpha(tx + 1, ty + 2, tw - 2, 3, Color::hex(0xff9f40), a);
+                self.fb.fill_rect_alpha(tx + 4, ty + 5, tw - 8, 6, Color::hex(0xfee761), (a * 3) / 4);
+            } else if tr.kind == 2 {
+                self.fb.fill_rect_alpha(tx + if tr.facing > 0.0 { 0 } else { 4 }, ty + 2, tw - 4, 15, Color::hex(0x64e3ff), a);
+                self.fb.fill_rect_alpha(tx + if tr.facing > 0.0 { 2 } else { 2 }, ty + 5, tw - 6, 9, Color::hex(0xfffdf7), (a * 2) / 3);
+            } else {
+                let sweep_c = Color::hex(0xffb454);
+                if tr.facing > 0.0 {
+                    self.fb.fill_rect_alpha(tx + 1, ty, 13, 3, sweep_c, a);
+                    self.fb.fill_rect_alpha(tx + 7, ty + 2, 11, 11, Color::hex(0xfee761), (a * 3) / 4);
+                    self.fb.fill_rect_alpha(tx + 2, ty + 12, 13, 3, sweep_c, a);
+                } else {
+                    self.fb.fill_rect_alpha(tx + tw - 14, ty, 13, 3, sweep_c, a);
+                    self.fb.fill_rect_alpha(tx + tw - 18, ty + 2, 11, 11, Color::hex(0xfee761), (a * 3) / 4);
+                    self.fb.fill_rect_alpha(tx + tw - 15, ty + 12, 13, 3, sweep_c, a);
+                }
+            }
+        }
+
         if self.player.attack_timer > 0.0 {
             let (sx_f, sy_f, sw_f, sh_f) = self.get_slash_rect();
             let sx = sx_f.round() as i32;
@@ -4480,25 +4637,33 @@ impl GameEngine {
             if self.player.down_slash_timer > 0.0 {
                 let progress = 1.0 - self.player.down_slash_timer / 0.17;
                 let c = if progress < 0.5 { Color::hex(0xfff9d6) } else { Color::hex(0xfee761) };
+                self.fb.fill_rect_alpha(sx, sy + 2, sw, 4, Color::hex(0xff9f40), 150);
                 self.fb.fill_rect(sx + 2, sy + 4, sw - 4, 3, c);
                 self.fb.fill_rect(sx + 4, sy + 7, sw - 8, 5, c);
                 self.fb.fill_rect(sx + 6, sy + 2, sw - 12, 3, Color::hex(0xf79617));
+                self.fb.fill_rect(sx + 5, sy + 11, sw - 10, 1, Color::hex(0xfffdf7));
             } else if self.player.dash_strike_timer > 0.0 {
+                self.fb.fill_rect_alpha(sx + if facing > 0.0 { 0 } else { 4 }, sy + 1, sw - 4, 17, Color::hex(0x2ce8f5), 145);
                 self.fb.fill_rect(sx + if facing > 0.0 { 4 } else { 2 }, sy + 3, sw - 6, 13, Color::hex(0x64e3ff));
                 self.fb.fill_rect(sx + if facing > 0.0 { 8 } else { 0 }, sy + 6, sw - 8, 7, Color::hex(0xfff9d6));
-                self.fb.fill_rect(sx + if facing > 0.0 { 12 } else { 4 }, sy + 8, sw - 16, 3, Color::hex(0xfee761));
+                self.fb.fill_rect(sx + if facing > 0.0 { 12 } else { 4 }, sy + 8, sw - 16, 3, Color::hex(0xffffff));
             } else {
                 let _ = sh_f;
                 let progress = 1.0 - self.player.attack_timer / 0.16;
                 let c = if progress < 0.5 { Color::hex(0xfff9d6) } else { Color::hex(0xfee761) };
+                let smear_a = ((1.0 - progress) * 165.0) as u8;
                 if facing > 0.0 {
+                    self.fb.fill_rect_alpha(sx + 3, sy, 12, 15, Color::hex(0xff9f40), smear_a);
                     self.fb.fill_rect(sx + 6, sy + 1, 11, 2, c);
                     self.fb.fill_rect(sx + 12, sy + 3, 8, 9, c);
+                    self.fb.fill_rect(sx + 19, sy + 4, 2, 7, Color::hex(0xffffff));
                     self.fb.fill_rect(sx + 7, sy + 12, 11, 2, c);
                     self.fb.fill_rect(sx + 10, sy + 4, 4, 7, Color::hex(0xf79617));
                 } else {
+                    self.fb.fill_rect_alpha(sx + 7, sy, 12, 15, Color::hex(0xff9f40), smear_a);
                     self.fb.fill_rect(sx + 5, sy + 1, 11, 2, c);
                     self.fb.fill_rect(sx + 2, sy + 3, 8, 9, c);
+                    self.fb.fill_rect(sx + 1, sy + 4, 2, 7, Color::hex(0xffffff));
                     self.fb.fill_rect(sx + 4, sy + 12, 11, 2, c);
                     self.fb.fill_rect(sx + 8, sy + 4, 4, 7, Color::hex(0xf79617));
                 }

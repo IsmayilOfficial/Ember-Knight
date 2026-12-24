@@ -190,3 +190,22 @@ pub extern "C" fn engine_grant_relic(relic_id: u8) {
 pub extern "C" fn engine_clear_relics() {
     with_engine(|e| e.clear_relics());
 }
+
+#[no_mangle]
+pub extern "C" fn engine_set_meta_upgrades(
+    bonus_hp: u8,
+    bonus_fb: u8,
+    bonus_dmg: u8,
+    dash_lv: u8,
+    start_shield: u8,
+) {
+    with_engine(|e| {
+        e.set_meta_upgrades(
+            bonus_hp as i32,
+            bonus_fb as u32,
+            bonus_dmg as i32,
+            dash_lv,
+            start_shield != 0,
+        );
+    });
+}

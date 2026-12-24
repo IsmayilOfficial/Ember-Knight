@@ -194,6 +194,53 @@ pub fn draw_sprite(
     draw_matrix(fb, rows, x, y, flip_x, alpha, armor, None);
 }
 
+pub fn draw_matrix_solid(
+    fb: &mut Framebuffer,
+    rows: &[&str],
+    x: i32,
+    y: i32,
+    flip_x: bool,
+    color: Color,
+    alpha: u8,
+) {
+    if rows.is_empty() || alpha == 0 {
+        return;
+    }
+    let w = rows[0].len() as i32;
+    for (ry, row) in rows.iter().enumerate() {
+        for (rx, ch) in row.bytes().enumerate() {
+            if ch == b'.' {
+                continue;
+            }
+            let draw_x = if flip_x { w - 1 - rx as i32 } else { rx as i32 };
+            fb.put_pixel_alpha(x + draw_x, y + ry as i32, color, alpha);
+        }
+    }
+}
+
+pub fn draw_sprite_flash(
+    fb: &mut Framebuffer,
+    name: &str,
+    x: i32,
+    y: i32,
+    flip_x: bool,
+    color: Color,
+    alpha: u8,
+) {
+    let rows: &[&str] = match name {
+        "slime_0" => SLIME_0,
+        "slime_1" => SLIME_1,
+        "bat_0" => BAT_0,
+        "bat_1" => BAT_1,
+        "beetle_0" => BEETLE_0,
+        "beetle_1" => BEETLE_1,
+        "wisp_0" => WISP_0,
+        "wisp_1" => WISP_1,
+        _ => return,
+    };
+    draw_matrix_solid(fb, rows, x, y, flip_x, color, alpha);
+}
+
 pub fn draw_boss_sprite(
     fb: &mut Framebuffer,
     variant: BossVariant,
@@ -222,6 +269,24 @@ pub fn draw_boss_sprite(
             );
         }
     }
+}
+
+pub fn draw_boss_sprite_flash(
+    fb: &mut Framebuffer,
+    variant: BossVariant,
+    frame: usize,
+    x: i32,
+    y: i32,
+    flip_x: bool,
+    color: Color,
+    alpha: u8,
+) {
+    let rows = match variant {
+        BossVariant::Citadel => if frame == 0 { BOSS_0 } else { BOSS_1 },
+        BossVariant::Volcano => if frame == 0 { WYRM_0 } else { WYRM_1 },
+        _ => if frame == 0 { MINIBOSS_0 } else { MINIBOSS_1 },
+    };
+    draw_matrix_solid(fb, rows, x, y, flip_x, color, alpha);
 }
 
 const HERO_IDLE_0: &[&str] = &[
