@@ -1714,6 +1714,7 @@ impl GameEngine {
         }
 
         let was_grounded = self.player.grounded;
+        let pre_move_vy = self.player.vy;
         self.move_player_with_collisions(dt);
 
         if self.player.grounded {
@@ -1738,12 +1739,12 @@ impl GameEngine {
                 if self.player.vy > WALL_SLIDE_MAX_FALL {
                     self.player.vy = WALL_SLIDE_MAX_FALL;
                 }
+                let wx = if dir > 0.0 {
+                    self.player.x + self.player.w
+                } else {
+                    self.player.x - 1.0
+                };
                 if self.rng.next_f32() < 0.35 {
-                    let wx = if dir > 0.0 {
-                        self.player.x + self.player.w
-                    } else {
-                        self.player.x - 1.0
-                    };
                     self.particles.push(Particle {
                         x: wx,
                         y: self.player.y + 3.0 + self.rng.next_f32() * 8.0,
@@ -1754,6 +1755,29 @@ impl GameEngine {
                         color: Color::hex(0xe2e8f0),
                         size: 1,
                         gravity: 60.0,
+                    });
+                }
+                // Subtle metallic friction sparks scraping off the wall
+                if self.rng.next_f32() < 0.26 {
+                    let spark_roll = self.rng.next_f32();
+                    let spark_color = if spark_roll < 0.35 {
+                        Color::hex(0xfffdf7)
+                    } else if spark_roll < 0.72 {
+                        Color::hex(0xfee761)
+                    } else {
+                        Color::hex(0xff9f40)
+                    };
+                    let life = 0.13 + self.rng.next_f32() * 0.09;
+                    self.particles.push(Particle {
+                        x: wx,
+                        y: self.player.y + 5.0 + self.rng.next_f32() * 8.0,
+                        vx: -dir * (20.0 + self.rng.next_f32() * 28.0),
+                        vy: -24.0 - self.rng.next_f32() * 28.0,
+                        life,
+                        max_life: life,
+                        color: spark_color,
+                        size: 1,
+                        gravity: 115.0,
                     });
                 }
             } else {
@@ -1768,7 +1792,18 @@ impl GameEngine {
             }
         }
         if !was_grounded && self.player.grounded {
-            self.spawn_dust(self.player.x + self.player.w / 2.0, self.player.y + self.player.h, 4);
+            let foot_x = self.player.x + self.player.w / 2.0;
+            let foot_y = self.player.y + self.player.h;
+            if pre_move_vy >= 190.0 {
+                let heavy = pre_move_vy >= 245.0;
+                self.spawn_dust(foot_x, foot_y, if heavy { 6 } else { 5 });
+                self.spawn_landing_sparks(foot_x, foot_y, if heavy { 8 } else { 5 });
+                if heavy {
+                    self.shake(0.06, 1.0);
+                }
+            } else {
+                self.spawn_dust(foot_x, foot_y, 4);
+            }
         }
 
         if self.player.vx.abs() > 8.0 && self.player.grounded {
@@ -3388,6 +3423,35 @@ impl GameEngine {
                 color: Color::hex(0xf4f0e8),
                 size: 2,
                 gravity: 30.0,
+            });
+        }
+    }
+
+    fn spawn_landing_sparks(&mut self, x: f32, y: f32, count: usize) {
+        for i in 0..count {
+            let side = if i % 2 == 0 { -1.0 } else { 1.0 };
+            let dx = side * (2.0 + self.rng.next_f32() * 3.0);
+            let vx = side * (26.0 + self.rng.next_f32() * 44.0);
+            let vy = -24.0 - self.rng.next_f32() * 36.0;
+            let life = 0.16 + self.rng.next_f32() * 0.12;
+            let roll = self.rng.next_f32();
+            let color = if roll < 0.32 {
+                Color::hex(0xfffdf7)
+            } else if roll < 0.7 {
+                Color::hex(0xfee761)
+            } else {
+                Color::hex(0xff9f40)
+            };
+            self.particles.push(Particle {
+                x: x + dx,
+                y: y - 1.0,
+                vx,
+                vy,
+                life,
+                max_life: life,
+                color,
+                size: 1,
+                gravity: 135.0,
             });
         }
     }
