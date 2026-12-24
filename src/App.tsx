@@ -7,12 +7,14 @@ import {
   ArrowUp,
   Award,
   Gamepad2,
+  Hammer,
   Lock,
   Music,
   Pause,
   Play,
   RotateCcw,
   Sword,
+  Swords,
   Trophy,
   Volume2,
   VolumeX,
@@ -23,6 +25,14 @@ import { BadgeIcon } from './components/BadgeIcon';
 import { BadgesModal } from './components/BadgesModal';
 import { DEFAULT_KEY_BINDINGS, GameCanvas } from './components/GameCanvas';
 import { LeaderboardModal } from './components/LeaderboardModal';
+import { LevelEditorModal } from './components/LevelEditorModal';
+import { PracticeModal } from './components/PracticeModal';
+import {
+  CustomLevelData,
+  loadSavedCustomLevels,
+  saveCustomLevels,
+  toWasmLevelPayload,
+} from './game/customLevels';
 import { auth, signInWithGoogle, signOutUser } from './firebase';
 import {
   ACHIEVEMENTS,
@@ -219,7 +229,13 @@ export default function App() {
     prevBest: number | null;
     newTime: number;
   } | null>(null);
-  const [activeModal, setActiveModal] = useState<'stages' | 'ranks' | 'badges' | 'controls' | null>(null);
+  const [activeModal, setActiveModal] = useState<'stages' | 'ranks' | 'badges' | 'controls' | 'editor' | 'practice' | null>(null);
+  const [customLevels, setCustomLevels] = useState<CustomLevelData[]>(() => loadSavedCustomLevels());
+  const [activeCustomLevelId, setActiveCustomLevelId] = useState<string | null>(null);
+  const [lastPracticeBoss, setLastPracticeBoss] = useState<{ index: number; fullPower: boolean }>({
+    index: 0,
+    fullPower: false,
+  });
   const [achievements, setAchievements] = useState<AchievementState>(() => loadAchievementState());
   const achievementsRef = useRef<AchievementState>(achievements);
   achievementsRef.current = achievements;
@@ -702,9 +718,40 @@ export default function App() {
     } else if (mode === 'endless') {
       if (!isEndlessUnlocked) return;
       engineRef.current?.startEndlessTower();
+    } else if (mode === 'practice') {
+      engineRef.current?.startPractice(lastPracticeBoss.index, lastPracticeBoss.fullPower);
+    } else if (mode === 'custom') {
+      const target =
+        customLevels.find((l) => l.id === activeCustomLevelId) ?? customLevels[0];
+      if (target) {
+        engineRef.current?.startCustomLevel(toWasmLevelPayload(target));
+      } else {
+        setActiveModal('editor');
+      }
     } else {
       engineRef.current?.startNewGame(0);
     }
+  };
+
+  const handlePlayCustomLevel = (level: CustomLevelData) => {
+    setActiveCustomLevelId(level.id);
+    setSelectedMode('custom');
+    setActiveModal(null);
+    setStageNewBadges([]);
+    engineRef.current?.startCustomLevel(toWasmLevelPayload(level));
+  };
+
+  const handleSaveCustomLevels = (next: CustomLevelData[]) => {
+    setCustomLevels(next);
+    saveCustomLevels(next);
+  };
+
+  const handleStartPractice = (bossIndex: number, fullPower: boolean) => {
+    setLastPracticeBoss({ index: bossIndex, fullPower });
+    setSelectedMode('practice');
+    setActiveModal(null);
+    setStageNewBadges([]);
+    engineRef.current?.startPractice(bossIndex, fullPower);
   };
 
   const handlePrimaryHeaderAction = () => {
@@ -882,14 +929,26 @@ export default function App() {
                   </span>
                 )}
                 <span className="text-[#6e7994]">
-                  {hud.mode === 'endless' ? 'FLR' : hud.mode === 'boss_rush' ? 'RUSH' : 'STG'}
+                  {hud.mode === 'endless'
+                    ? 'FLR'
+                    : hud.mode === 'boss_rush'
+                      ? 'RUSH'
+                      : hud.mode === 'practice'
+                        ? 'PRAC'
+                        : hud.mode === 'custom'
+                          ? 'FORGE'
+                          : 'STG'}
                 </span>
                 <span>
                   {hud.mode === 'endless'
                     ? hud.endlessFloor
                     : hud.mode === 'boss_rush'
                       ? `${hud.bossRushRound}/${hud.bossRushTotal}`
-                      : `${hud.stageIndex + 1}/${hud.stageCount}`}
+                      : hud.mode === 'practice'
+                        ? `B${hud.bossRushRound}`
+                        : hud.mode === 'custom'
+                          ? '1/1'
+                          : `${hud.stageIndex + 1}/${hud.stageCount}`}
                 </span>
               </div>
 
@@ -924,7 +983,7 @@ export default function App() {
               newGamePlus={effectiveNgPlus}
               armorId={selectedArmor}
               keyBindings={keyBindings}
-              suspendKeyboard={Boolean(listeningAction) || activeModal === 'ranks'}
+              suspendKeyboard={Boolean(listeningAction) || activeModal === 'ranks' || activeModal === 'editor'}
               scanlines={scanlines}
               onTogglePauseShortcut={handlePauseShortcut}
               onRestartShortcut={handleRestartShortcut}
@@ -987,7 +1046,11 @@ export default function App() {
                   ? `Tower Floor ${hud.endlessFloor} · ${hud.stageName}`
                   : hud.mode === 'boss_rush'
                     ? `Boss Rush ${hud.bossRushRound}/${hud.bossRushTotal} · ${hud.stageName}`
-                    : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
+                    : hud.mode === 'practice'
+                      ? `Practice Arena · ${hud.bossName}`
+                      : hud.mode === 'custom'
+                        ? `Custom Stage · ${hud.stageName}`
+                        : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
               </div>
             )}
 
@@ -1124,17 +1187,41 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Primary Start CTA */}
-                <button
-                  onClick={() => launchSelectedMode()}
-                  className="pixel-button mt-4 px-8 py-3 text-xs sm:text-sm bg-[#e0523d] hover:bg-[#f0644e] text-[#fffdf7] border-[3px] border-[#fffdf7] shadow-[0_5px_0_#7d2219] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#fee761]"
-                >
-                  {selectedMode === 'boss_rush'
-                    ? 'Start Boss Rush'
-                    : selectedMode === 'endless'
-                      ? 'Climb Endless Tower'
-                      : 'Start Game'}
-                </button>
+                {/* Primary Start CTA + Practice & Level Forge Shortcuts */}
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                  <button
+                    onClick={() => launchSelectedMode()}
+                    className="pixel-button px-8 py-3 text-xs sm:text-sm bg-[#e0523d] hover:bg-[#f0644e] text-[#fffdf7] border-[3px] border-[#fffdf7] shadow-[0_5px_0_#7d2219] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#fee761]"
+                  >
+                    {selectedMode === 'boss_rush'
+                      ? 'Start Boss Rush'
+                      : selectedMode === 'endless'
+                        ? 'Climb Endless Tower'
+                        : 'Start Game'}
+                  </button>
+                  <button
+                    onClick={() => {
+                      sound.unlock();
+                      sound.playSelect();
+                      setActiveModal('practice');
+                    }}
+                    className="pixel-button inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[10px] sm:text-[11px] bg-[#262f5c] hover:bg-[#34407a] text-[#64e3ff] border-2 border-[#64e3ff]/80 shadow-[0_4px_0_#131830] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Swords className="w-3.5 h-3.5" />
+                    <span>Practice</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      sound.unlock();
+                      sound.playSelect();
+                      setActiveModal('editor');
+                    }}
+                    className="pixel-button inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[10px] sm:text-[11px] bg-[#2c253d] hover:bg-[#3d3354] text-[#fee761] border-2 border-[#fee761]/80 shadow-[0_4px_0_#161221] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Hammer className="w-3.5 h-3.5" />
+                    <span>Level Forge</span>
+                  </button>
+                </div>
 
                 <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2.5 text-xs text-[#f4f0e8]/90 drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
                   <span>High Score: {hud.highScore.toLocaleString()}</span>
@@ -1175,7 +1262,11 @@ export default function App() {
                     ? `Endless Tower · Floor ${hud.endlessFloor}`
                     : hud.mode === 'boss_rush'
                       ? `Boss Rush · Round ${hud.bossRushRound}/${hud.bossRushTotal}`
-                      : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
+                      : hud.mode === 'practice'
+                        ? `Practice Arena · ${hud.bossName}`
+                        : hud.mode === 'custom'
+                          ? `Custom Stage · ${hud.stageName}`
+                          : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
                 </p>
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                   <button
@@ -1190,6 +1281,17 @@ export default function App() {
                   >
                     Restart
                   </button>
+                  {hud.mode === 'custom' && (
+                    <button
+                      onClick={() => {
+                        engineRef.current?.returnToTitle();
+                        setActiveModal('editor');
+                      }}
+                      className="pixel-button px-5 py-2.5 text-[11px] bg-[#2c253d] hover:bg-[#3d3354] text-[#fee761] border-2 border-[#fee761]/80 shadow-[0_4px_0_#161221] whitespace-nowrap shrink-0"
+                    >
+                      Edit Level
+                    </button>
+                  )}
                   <button
                     onClick={() => engineRef.current?.returnToTitle()}
                     className="pixel-button px-5 py-2.5 text-[11px] bg-[#1e2436] hover:bg-[#2c344d] text-[#cbd2e1] border-2 border-[#cbd2e1]/70 shadow-[0_4px_0_#0b0e17] whitespace-nowrap shrink-0"
@@ -1283,7 +1385,11 @@ export default function App() {
                     ? `Reached Floor ${hud.endlessFloor} · Best Floor ${bestEndlessFloor}`
                     : hud.mode === 'boss_rush'
                       ? `Boss Rush · Defeated at Round ${hud.bossRushRound}/${hud.bossRushTotal}`
-                      : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
+                      : hud.mode === 'practice'
+                        ? `Practice Arena · ${hud.bossName}`
+                        : hud.mode === 'custom'
+                          ? `Custom Stage · ${hud.stageName}`
+                          : `Stage ${hud.stageIndex + 1} · ${hud.stageName}`}
                 </p>
 
                 <div className="mt-5 flex items-center gap-6 bg-[#1e2436] border-2 border-[#f3f0e6]/60 px-6 py-3.5 tabular-nums">
@@ -1309,6 +1415,17 @@ export default function App() {
                   >
                     Try Again
                   </button>
+                  {hud.mode === 'custom' && (
+                    <button
+                      onClick={() => {
+                        engineRef.current?.returnToTitle();
+                        setActiveModal('editor');
+                      }}
+                      className="pixel-button px-5 py-3 text-xs bg-[#2c253d] hover:bg-[#3d3354] text-[#fee761] border-2 border-[#fee761]/80 shadow-[0_4px_0_#161221] whitespace-nowrap shrink-0"
+                    >
+                      Edit Level
+                    </button>
+                  )}
                   <button
                     onClick={() => engineRef.current?.returnToTitle()}
                     className="pixel-button px-5 py-3 text-xs bg-[#1e2436] hover:bg-[#2c344d] text-[#cbd2e1] border-2 border-[#cbd2e1]/70 shadow-[0_4px_0_#0b0e17] whitespace-nowrap shrink-0"
@@ -1325,16 +1442,24 @@ export default function App() {
                 <span className="font-pixel text-[11px] text-[#fee761]">
                   {hud.mode === 'boss_rush'
                     ? `All ${hud.bossRushTotal} Guardians Defeated`
-                    : hud.newGamePlus
-                      ? 'Ashen Caldera Conquered'
-                      : 'Caldera Conquered'}
+                    : hud.mode === 'practice'
+                      ? `${hud.bossName} Defeated`
+                      : hud.mode === 'custom'
+                        ? hud.stageName
+                        : hud.newGamePlus
+                          ? 'Ashen Caldera Conquered'
+                          : 'Caldera Conquered'}
                 </span>
                 <h2 className="mt-2 font-pixel text-2xl sm:text-4xl text-[#fffdf7] drop-shadow-[4px_4px_0_#9e2835]">
                   {hud.mode === 'boss_rush'
                     ? 'Gauntlet Clear'
-                    : hud.newGamePlus
-                      ? 'Ashen Victory'
-                      : 'Victory'}
+                    : hud.mode === 'practice'
+                      ? 'Arena Clear'
+                      : hud.mode === 'custom'
+                        ? 'Stage Clear'
+                        : hud.newGamePlus
+                          ? 'Ashen Victory'
+                          : 'Victory'}
                 </h2>
 
                 <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 w-full max-w-[520px] bg-[#1e2436]/95 border-2 border-[#fee761] p-4 tabular-nums">
@@ -1398,11 +1523,22 @@ export default function App() {
                   >
                     Play Again
                   </button>
+                  {hud.mode === 'custom' && (
+                    <button
+                      onClick={() => {
+                        engineRef.current?.returnToTitle();
+                        setActiveModal('editor');
+                      }}
+                      className="pixel-button px-5 py-3 text-xs bg-[#2c253d] hover:bg-[#3d3354] text-[#fee761] border-2 border-[#fee761]/80 shadow-[0_4px_0_#161221] whitespace-nowrap shrink-0"
+                    >
+                      Edit Level
+                    </button>
+                  )}
                   <button
-                    onClick={() => setActiveModal('badges')}
+                    onClick={() => setActiveModal(hud.mode === 'practice' ? 'practice' : 'badges')}
                     className="pixel-button px-5 py-3 text-xs bg-[#2f3854] hover:bg-[#3e4a6e] text-[#fee761] border-2 border-[#fee761]/80 shadow-[0_4px_0_#111524] whitespace-nowrap shrink-0"
                   >
-                    Badges
+                    {hud.mode === 'practice' ? 'Boss Select' : 'Badges'}
                   </button>
                   <button
                     onClick={() => engineRef.current?.returnToTitle()}
@@ -1589,6 +1725,27 @@ export default function App() {
                     ? `Uploaded ${count} personal best${count > 1 ? 's' : ''}.`
                     : 'Global records already up to date.';
                 }}
+                onClose={() => setActiveModal(null)}
+              />
+            )}
+
+            {/* Modal: Custom Level Forge Editor */}
+            {activeModal === 'editor' && (
+              <LevelEditorModal
+                levels={customLevels}
+                initialLevelId={activeCustomLevelId}
+                onSaveLevels={handleSaveCustomLevels}
+                onPlayLevel={handlePlayCustomLevel}
+                onClose={() => setActiveModal(null)}
+              />
+            )}
+
+            {/* Modal: Boss Practice Arena */}
+            {activeModal === 'practice' && (
+              <PracticeModal
+                difficulty={difficulty}
+                onChangeDifficulty={setDifficulty}
+                onStartPractice={handleStartPractice}
                 onClose={() => setActiveModal(null)}
               />
             )}

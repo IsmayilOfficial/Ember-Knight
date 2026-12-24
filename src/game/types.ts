@@ -12,7 +12,7 @@ export type GameState =
 
 export type Difficulty = 'normal' | 'hard';
 
-export type GameMode = 'campaign' | 'boss_rush' | 'endless';
+export type GameMode = 'campaign' | 'boss_rush' | 'endless' | 'custom' | 'practice';
 
 export type BossVariant = 'meadow' | 'canyon' | 'spire' | 'citadel' | 'volcano';
 

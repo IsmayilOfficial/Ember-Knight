@@ -30,6 +30,11 @@ interface EmberWasmExports extends WebAssembly.Exports {
   engine_start_new_game: (stage: number) => void;
   engine_start_boss_rush: () => void;
   engine_start_endless: () => void;
+  engine_start_practice: (bossIndex: number, fullPower: number) => void;
+  engine_scratch_ptr: () => number;
+  engine_scratch_len: () => number;
+  engine_load_custom_level: (len: number) => number;
+  engine_start_custom: () => void;
   engine_next_stage: () => void;
   engine_restart_stage: () => void;
   engine_toggle_pause: () => void;
@@ -242,6 +247,26 @@ export class GameEngine {
 
   public startEndlessTower(): void {
     this.withWasm((w) => w.engine_start_endless(), true);
+  }
+
+  public startPractice(bossIndex: number, fullPower = false): void {
+    const idx = Math.max(0, Math.min(4, Math.floor(bossIndex)));
+    const fp = fullPower ? 1 : 0;
+    this.withWasm((w) => w.engine_start_practice(idx, fp), true);
+  }
+
+  public startCustomLevel(payload: string): boolean {
+    if (!this.wasm) return false;
+    const encoded = new TextEncoder().encode(payload);
+    const maxLen = this.wasm.engine_scratch_len();
+    const ptr = this.wasm.engine_scratch_ptr();
+    if (ptr === 0 || maxLen === 0 || encoded.length > maxLen) return false;
+    const dst = new Uint8Array(this.wasm.memory.buffer, ptr, encoded.length);
+    dst.set(encoded);
+    const ok = this.wasm.engine_load_custom_level(encoded.length) === 1;
+    if (!ok) return false;
+    this.withWasm((w) => w.engine_start_custom(), true);
+    return true;
   }
 
   public nextStage(): void {

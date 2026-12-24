@@ -127,6 +127,31 @@ pub extern "C" fn engine_start_endless() {
 }
 
 #[no_mangle]
+pub extern "C" fn engine_start_practice(boss_index: u8, full_power: u8) {
+    with_engine(|e| e.start_practice(boss_index as usize, full_power != 0));
+}
+
+#[no_mangle]
+pub extern "C" fn engine_scratch_ptr() -> *mut u8 {
+    with_engine(|e| e.scratch_buf.as_mut_ptr()).unwrap_or(core::ptr::null_mut())
+}
+
+#[no_mangle]
+pub extern "C" fn engine_scratch_len() -> usize {
+    with_engine(|e| e.scratch_buf.len()).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn engine_load_custom_level(len: usize) -> u8 {
+    with_engine(|e| if e.load_custom_level_bytes(len) { 1 } else { 0 }).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn engine_start_custom() {
+    with_engine(|e| e.start_custom_level());
+}
+
+#[no_mangle]
 pub extern "C" fn engine_next_stage() {
     with_engine(|e| e.next_stage());
 }

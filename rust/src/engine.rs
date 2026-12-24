@@ -1,5 +1,5 @@
 use crate::framebuffer::Framebuffer;
-use crate::levels::{boss_rush_level, campaign_level, generate_endless_floor, BOSS_RUSH_COUNT, CAMPAIGN_COUNT};
+use crate::levels::{boss_rush_level, campaign_level, generate_endless_floor, theme as level_theme, BOSS_RUSH_COUNT, CAMPAIGN_COUNT};
 use crate::rng::Rng;
 use crate::sprites::{draw_boss_sprite, draw_sprite};
 use crate::types::*;
@@ -18,6 +18,9 @@ const MAX_FALL: f32 = 290.0;
 const DASH_DURATION: f32 = 0.16;
 const DASH_COOLDOWN: f32 = 0.55;
 const DASH_SPEED: f32 = 248.0;
+const WALL_SLIDE_MAX_FALL: f32 = 48.0;
+const WALL_JUMP_VX: f32 = 138.0;
+const WALL_JUMP_VY: f32 = -218.0;
 
 pub struct GameEngine {
     pub fb: Framebuffer,
@@ -100,6 +103,10 @@ pub struct GameEngine {
     pub hud_json: String,
     pub events_json: String,
     events_buf: Vec<String>,
+    pub scratch_buf: Vec<u8>,
+    custom_level: Option<LevelDef>,
+    practice_boss_index: usize,
+    practice_full_power: bool,
 }
 
 impl GameEngine {
@@ -134,6 +141,10 @@ impl GameEngine {
             down_slash_timer: 0.0,
             dash_strike_timer: 0.0,
             pogo_bounced_this_swing: false,
+            wall_slide_dir: 0.0,
+            wall_coyote_timer: 0.0,
+            wall_coyote_dir: 0.0,
+            wall_jump_lock: 0.0,
         };
         let mut engine = Self {
             fb: Framebuffer::new(),
@@ -210,6 +221,10 @@ impl GameEngine {
             hud_json: String::with_capacity(512),
             events_json: String::with_capacity(512),
             events_buf: Vec::new(),
+            scratch_buf: vec![0u8; 8192],
+            custom_level: None,
+            practice_boss_index: 0,
+            practice_full_power: false,
         };
         engine.init_backdrop_props();
         engine.load_stage(0, true);
@@ -400,6 +415,120 @@ impl GameEngine {
         self.emit_hud();
     }
 
+    pub fn start_practice(&mut self, boss_index: usize, full_power: bool) {
+        self.push_sfx("unlock");
+        self.push_sfx("select");
+        self.mode = GameMode::Practice;
+        self.practice_boss_index = boss_index.min(BOSS_RUSH_COUNT - 1);
+        self.practice_full_power = full_power;
+        self.boss_rush_round = self.practice_boss_index;
+        self.endless_floor = 1;
+        self.score = 0;
+        self.total_time = 0.0;
+        self.best_combo = 0;
+        self.crates_broken_in_run = 0;
+        self.stage_index = self.practice_boss_index;
+        let carry = if full_power {
+            let max_hp = if self.difficulty == Difficulty::Hard { 2 } else { 3 };
+            Some((max_hp, true, 8))
+        } else {
+            None
+        };
+        self.load_level_def(boss_rush_level(self.practice_boss_index), false, carry);
+        self.state = GameState::Playing;
+        self.push_music_start(5);
+        self.boss_music_active = true;
+        self.emit_hud();
+    }
+
+    pub fn load_custom_level_bytes(&mut self, len: usize) -> bool {
+        let clamped = len.min(self.scratch_buf.len());
+        let text = match core::str::from_utf8(&self.scratch_buf[..clamped]) {
+            Ok(s) => s,
+            Err(_) => return false,
+        };
+        let mut lines = text.lines();
+        let name = lines
+            .next()
+            .unwrap_or("Custom Stage")
+            .trim()
+            .chars()
+            .filter(|c| c.is_ascii() && *c != '"' && *c != '\\')
+            .take(28)
+            .collect::<String>();
+        let theme_idx = lines
+            .next()
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(0)
+            % 5;
+        let par_time = lines
+            .next()
+            .and_then(|s| s.trim().parse::<f32>().ok())
+            .unwrap_or(50.0)
+            .clamp(15.0, 300.0);
+
+        let mut grid: Vec<Vec<u8>> = Vec::new();
+        let mut max_w = 0usize;
+        for raw_row in lines {
+            if grid.len() >= 12 {
+                break;
+            }
+            let row: Vec<u8> = raw_row
+                .bytes()
+                .take(96)
+                .map(|b| match b {
+                    b'.' | b'#' | b'=' | b'B' | b'V' | b'L' | b'^' | b'C' | b'D' | b'S'
+                    | b'K' | b'G' | b'T' | b'P' | b'o' | b'g' | b'h' | b'A' | b'F' | b'R'
+                    | b'e' | b'b' | b'r' | b'w' | b'M' | b'X' => b,
+                    _ => b'.',
+                })
+                .collect();
+            if row.len() > max_w {
+                max_w = row.len();
+            }
+            grid.push(row);
+        }
+        if grid.is_empty() || max_w < 16 {
+            return false;
+        }
+        while grid.len() < 12 {
+            grid.insert(0, vec![b'.'; max_w]);
+        }
+        for row in &mut grid {
+            while row.len() < max_w {
+                row.push(b'.');
+            }
+        }
+        self.custom_level = Some(LevelDef {
+            name: if name.is_empty() { "Custom Stage".to_string() } else { name },
+            theme: level_theme(theme_idx),
+            grid,
+            moving_platforms: Vec::new(),
+            par_time,
+        });
+        true
+    }
+
+    pub fn start_custom_level(&mut self) {
+        let Some(def) = self.custom_level.clone() else {
+            return;
+        };
+        self.push_sfx("unlock");
+        self.push_sfx("select");
+        self.mode = GameMode::Custom;
+        self.endless_floor = 1;
+        self.boss_rush_round = 0;
+        self.score = 0;
+        self.total_time = 0.0;
+        self.best_combo = 0;
+        self.crates_broken_in_run = 0;
+        self.stage_index = 0;
+        self.load_level_def(def, false, None);
+        self.state = GameState::Playing;
+        self.push_music_start(self.level.theme.music_index);
+        self.emit_hud();
+    }
+
     pub fn next_stage(&mut self) {
         self.push_sfx("unlock");
         self.push_sfx("select");
@@ -410,6 +539,14 @@ impl GameEngine {
             }
             GameMode::Endless => {
                 self.start_endless_tower();
+                return;
+            }
+            GameMode::Practice => {
+                self.start_practice(self.practice_boss_index, self.practice_full_power);
+                return;
+            }
+            GameMode::Custom => {
+                self.start_custom_level();
                 return;
             }
             GameMode::Campaign => {}
@@ -436,6 +573,14 @@ impl GameEngine {
             }
             GameMode::Endless => {
                 self.start_endless_tower();
+                return;
+            }
+            GameMode::Practice => {
+                self.start_practice(self.practice_boss_index, self.practice_full_power);
+                return;
+            }
+            GameMode::Custom => {
+                self.start_custom_level();
                 return;
             }
             GameMode::Campaign => {}
@@ -891,6 +1036,10 @@ impl GameEngine {
             down_slash_timer: 0.0,
             dash_strike_timer: 0.0,
             pogo_bounced_this_swing: false,
+            wall_slide_dir: 0.0,
+            wall_coyote_timer: 0.0,
+            wall_coyote_dir: 0.0,
+            wall_jump_lock: 0.0,
         };
 
         let cam_off = if is_title_preview { 80.0 } else { 120.0 };
@@ -1276,9 +1425,17 @@ impl GameEngine {
             self.emit_hud();
         }
 
+        if self.player.wall_jump_lock > 0.0 {
+            self.player.wall_jump_lock = (self.player.wall_jump_lock - dt).max(0.0);
+        }
+        if self.player.wall_coyote_timer > 0.0 {
+            self.player.wall_coyote_timer = (self.player.wall_coyote_timer - dt).max(0.0);
+        }
+
         if self.player.dash_timer > 0.0 {
             self.player.vx = self.player.facing * DASH_SPEED;
             self.player.vy = 0.0;
+            self.player.wall_slide_dir = 0.0;
             if self.rng.next_f32() < 0.85 {
                 let c = if self.rng.next_f32() > 0.4 {
                     Color::hex(0x64e3ff)
@@ -1298,24 +1455,28 @@ impl GameEngine {
                 });
             }
         } else {
-            if move_dir != 0.0 {
-                self.player.facing = move_dir;
-                let accel = if self.player.grounded { GROUND_ACCEL } else { AIR_ACCEL };
-                self.player.vx += move_dir * accel * dt;
-                if self.player.vx.abs() > MOVE_SPEED {
-                    self.player.vx = self.player.vx.signum() * (self.player.vx.abs() - 420.0 * dt).max(MOVE_SPEED);
-                }
-            } else {
-                let decel = if self.player.grounded { GROUND_DECEL } else { AIR_DECEL };
-                if self.player.vx.abs() <= decel * dt {
-                    self.player.vx = 0.0;
+            if self.player.wall_jump_lock <= 0.0 {
+                if move_dir != 0.0 {
+                    self.player.facing = move_dir;
+                    let accel = if self.player.grounded { GROUND_ACCEL } else { AIR_ACCEL };
+                    self.player.vx += move_dir * accel * dt;
+                    if self.player.vx.abs() > MOVE_SPEED {
+                        self.player.vx = self.player.vx.signum() * (self.player.vx.abs() - 420.0 * dt).max(MOVE_SPEED);
+                    }
                 } else {
-                    self.player.vx -= self.player.vx.signum() * decel * dt;
+                    let decel = if self.player.grounded { GROUND_DECEL } else { AIR_DECEL };
+                    if self.player.vx.abs() <= decel * dt {
+                        self.player.vx = 0.0;
+                    } else {
+                        self.player.vx -= self.player.vx.signum() * decel * dt;
+                    }
                 }
             }
 
             if self.player.grounded {
                 self.player.coyote_timer = 0.11;
+                self.player.wall_slide_dir = 0.0;
+                self.player.wall_coyote_timer = 0.0;
             } else {
                 self.player.coyote_timer = (self.player.coyote_timer - dt).max(0.0);
             }
@@ -1334,6 +1495,27 @@ impl GameEngine {
                 self.player.jump_buffer_timer = 0.0;
                 self.push_sfx("jump");
                 self.spawn_dust(self.player.x + self.player.w / 2.0, self.player.y + self.player.h, 5);
+            } else if self.player.jump_buffer_timer > 0.0
+                && !self.player.grounded
+                && self.player.wall_coyote_timer > 0.0
+            {
+                // Crisp wall-jump away from the wall with brief momentum lock
+                let wall_dir = self.player.wall_coyote_dir;
+                self.player.vx = -wall_dir * WALL_JUMP_VX;
+                self.player.vy = WALL_JUMP_VY;
+                self.player.facing = -wall_dir;
+                self.player.wall_slide_dir = 0.0;
+                self.player.wall_coyote_timer = 0.0;
+                self.player.wall_jump_lock = 0.12;
+                self.player.jump_buffer_timer = 0.0;
+                self.player.can_air_dash = true;
+                self.push_sfx("jump");
+                let wx = if wall_dir > 0.0 {
+                    self.player.x + self.player.w
+                } else {
+                    self.player.x
+                };
+                self.spawn_burst(wx, self.player.y + self.player.h * 0.65, Color::hex(0xf4f0e8), 6, 65.0, 60.0);
             }
 
             if !self.input.jump && self.player.vy < -75.0 {
@@ -1406,6 +1588,53 @@ impl GameEngine {
 
         if self.player.grounded {
             self.player.can_air_dash = true;
+            self.player.wall_slide_dir = 0.0;
+        } else if self.player.dash_timer <= 0.0 {
+            let probe_top = ((self.player.y + 2.0) / TILE_SIZE).floor() as i32;
+            let probe_bot = ((self.player.y + self.player.h - 2.0) / TILE_SIZE).floor() as i32;
+            let left_tx = ((self.player.x - 1.5) / TILE_SIZE).floor() as i32;
+            let right_tx = ((self.player.x + self.player.w + 1.5) / TILE_SIZE).floor() as i32;
+            let touch_left = (probe_top..=probe_bot).any(|ty| self.is_solid(left_tx, ty));
+            let touch_right = (probe_top..=probe_bot).any(|ty| self.is_solid(right_tx, ty));
+            let pushing_left = touch_left && self.input.left;
+            let pushing_right = touch_right && self.input.right;
+
+            if self.player.vy > 0.0 && (pushing_left || pushing_right) {
+                let dir = if pushing_left { -1.0 } else { 1.0 };
+                self.player.wall_slide_dir = dir;
+                self.player.wall_coyote_dir = dir;
+                self.player.wall_coyote_timer = 0.11;
+                if self.player.vy > WALL_SLIDE_MAX_FALL {
+                    self.player.vy = WALL_SLIDE_MAX_FALL;
+                }
+                if self.rng.next_f32() < 0.35 {
+                    let wx = if dir > 0.0 {
+                        self.player.x + self.player.w
+                    } else {
+                        self.player.x - 1.0
+                    };
+                    self.particles.push(Particle {
+                        x: wx,
+                        y: self.player.y + 3.0 + self.rng.next_f32() * 8.0,
+                        vx: -dir * (10.0 + self.rng.next_f32() * 14.0),
+                        vy: -14.0 - self.rng.next_f32() * 18.0,
+                        life: 0.2,
+                        max_life: 0.2,
+                        color: Color::hex(0xe2e8f0),
+                        size: 1,
+                        gravity: 60.0,
+                    });
+                }
+            } else {
+                self.player.wall_slide_dir = 0.0;
+                if touch_left {
+                    self.player.wall_coyote_dir = -1.0;
+                    self.player.wall_coyote_timer = 0.10;
+                } else if touch_right {
+                    self.player.wall_coyote_dir = 1.0;
+                    self.player.wall_coyote_timer = 0.10;
+                }
+            }
         }
         if !was_grounded && self.player.grounded {
             self.spawn_dust(self.player.x + self.player.w / 2.0, self.player.y + self.player.h, 4);
@@ -1896,12 +2125,26 @@ impl GameEngine {
                     800
                 };
                 self.add_score(pts, ex, self.enemies[idx].y - 6.0, Color::hex(0xfee761));
-                let dmg = self.boss_damage_taken;
-                let diff = self.difficulty.as_str();
-                let vstr = variant.as_str();
-                self.push_event(format!(
-                    r#"{{"e":"ms","type":"boss_defeated","damageTakenDuringBoss":{dmg},"difficulty":"{diff}","isFinalBoss":{is_final},"bossVariant":"{vstr}"}}"#
-                ));
+                if self.mode != GameMode::Practice && self.mode != GameMode::Custom {
+                    let dmg = self.boss_damage_taken;
+                    let diff = self.difficulty.as_str();
+                    let vstr = variant.as_str();
+                    self.push_event(format!(
+                        r#"{{"e":"ms","type":"boss_defeated","damageTakenDuringBoss":{dmg},"difficulty":"{diff}","isFinalBoss":{is_final},"bossVariant":"{vstr}"}}"#
+                    ));
+                }
+                if self.mode == GameMode::Practice {
+                    self.push_music_stop();
+                    self.clear_rank = if self.boss_damage_taken == 0 {
+                        "S"
+                    } else if self.boss_damage_taken <= 1 {
+                        "A"
+                    } else {
+                        "B"
+                    };
+                    self.state = GameState::Victory;
+                    self.victory_firework_timer = 0.25;
+                }
             } else {
                 self.hitstop_timer = 0.06;
                 self.shake(0.18, 3.0);
@@ -2102,6 +2345,36 @@ impl GameEngine {
                 self.endless_floor, self.score
             ));
             self.push_event(format!(r#"{{"e":"ms","type":"score_reached","score":{}}}"#, self.score));
+            self.emit_hud();
+            return;
+        }
+
+        if self.mode == GameMode::Practice || self.mode == GameMode::Custom {
+            self.push_music_stop();
+            self.push_sfx("stage_clear");
+            let par = self.level.par_time;
+            let speed_bonus = ((par - self.stage_time).max(0.0) * 20.0).round() as u32;
+            let coin_ratio = if self.total_coins_in_stage > 0 {
+                self.coins as f32 / self.total_coins_in_stage as f32
+            } else {
+                1.0
+            };
+            self.time_bonus = speed_bonus;
+            self.stage_bonus = if self.mode == GameMode::Practice { 500 } else { 300 };
+            self.score += speed_bonus + self.stage_bonus;
+            let total_ratio = (coin_ratio + (par / self.stage_time.max(10.0)).min(1.0)) / 2.0;
+            self.clear_rank = if self.stage_damage_taken == 0 && total_ratio >= 0.85 {
+                "S"
+            } else if total_ratio >= 0.65 {
+                "A"
+            } else if total_ratio >= 0.45 {
+                "B"
+            } else {
+                "C"
+            };
+            self.spawn_burst(self.goal_x + 8.0, self.goal_y + 8.0, Color::hex(0xfee761), 20, 110.0, 140.0);
+            self.state = GameState::Victory;
+            self.victory_firework_timer = 0.25;
             self.emit_hud();
             return;
         }
@@ -3348,6 +3621,9 @@ impl GameEngine {
         // 15. Player
         self.draw_player();
 
+        // 15b. Dynamic pixel lighting (torch glow, fireballs, relics, lantern aura)
+        self.render_dynamic_lighting();
+
         // 16. Particles
         for pt in &self.particles {
             let a = ((pt.life / pt.max_life).clamp(0.0, 1.0) * 255.0) as u8;
@@ -3361,8 +3637,159 @@ impl GameEngine {
 
         self.fb.set_offset(0, 0);
 
+        // 17b. Animated water / lava surface with real-time pixel reflections over pit gaps
+        self.render_water_reflections(cx, cy);
+
         // 18. Foreground weather layer + atmospheric haze
         self.render_weather_layer(1);
+    }
+
+    fn render_dynamic_lighting(&mut self) {
+        let th_id = self.level.theme.id;
+        let is_dark_biome = th_id == "spire" || th_id == "citadel" || th_id == "volcano";
+        let boost = if is_dark_biome { 1.0 } else { 0.55 };
+
+        // Subtle player lantern aura on darker biomes
+        if is_dark_biome {
+            let px = (self.player.x + self.player.w / 2.0).round() as i32;
+            let py = (self.player.y + self.player.h / 2.0).round() as i32;
+            let tint = match th_id {
+                "spire" => Color::hex(0x64e3ff),
+                "volcano" => Color::hex(0xff9f40),
+                _ => Color::hex(0xffe099),
+            };
+            self.fb.draw_radial_glow(px, py, 28, tint, 32);
+        }
+
+        // Warm flickering torch halos
+        for t in &self.torches {
+            let flick = 1.0 + (self.time * 13.0 + t.phase).sin() * 0.14;
+            let radius = (26.0 * flick).round() as i32;
+            let alpha = (68.0 * boost * flick).min(115.0) as u8;
+            self.fb.draw_radial_glow(t.x as i32, t.y as i32 - 3, radius, Color::hex(0xffa43b), alpha);
+        }
+
+        // Flame turret glow
+        for ft in &self.flame_turrets {
+            let alpha = if ft.telegraph_timer > 0.0 { 92 } else { 42 };
+            let r = if ft.telegraph_timer > 0.0 { 22 } else { 15 };
+            self.fb.draw_radial_glow(ft.x as i32 + 8, ft.y as i32 + 8, r, Color::hex(0xff5e3a), alpha);
+        }
+
+        // Active checkpoint banner glow
+        for cp in &self.checkpoints {
+            if cp.activated {
+                self.fb.draw_radial_glow(cp.x.round() as i32 + 8, cp.y.round() as i32 + 8, 22, Color::hex(0x7ee072), 48);
+            }
+        }
+
+        // Relic golden aura
+        for item in &self.pickups {
+            if !item.collected && item.kind == PickupKind::Relic {
+                let pulse = 1.0 + (self.time * 6.0 + item.bob_offset).sin() * 0.2;
+                self.fb.draw_radial_glow(
+                    item.x.round() as i32 + 6,
+                    item.y.round() as i32 + 6,
+                    (20.0 * pulse).round() as i32,
+                    Color::hex(0xfee761),
+                    70,
+                );
+            }
+        }
+
+        // Glowing projectiles (fireballs, orbs, meteors, turret bolts)
+        for pr in &self.projectiles {
+            let (r, c, a) = match pr.kind {
+                ProjectileKind::Fireball => (16, Color::hex(0xff9f40), 76),
+                ProjectileKind::TurretBolt | ProjectileKind::Meteor => (16, Color::hex(0xff5e3a), 80),
+                ProjectileKind::Orb => (14, Color::hex(0x64e3ff), 72),
+                ProjectileKind::Spore => (12, Color::hex(0xa7f070), 54),
+                ProjectileKind::Shockwave => (14, Color::hex(0xfee761), 52),
+                ProjectileKind::Rock => continue,
+            };
+            self.fb.draw_radial_glow(
+                (pr.x + pr.w / 2.0).round() as i32,
+                (pr.y + pr.h / 2.0).round() as i32,
+                r,
+                c,
+                a,
+            );
+        }
+
+        // Boss telegraph energy bloom
+        for e in &self.enemies {
+            if !e.alive {
+                continue;
+            }
+            if e.kind == EnemyKind::Wisp {
+                self.fb.draw_radial_glow(
+                    (e.x + e.w / 2.0).round() as i32,
+                    (e.y + e.h / 2.0).round() as i32,
+                    16,
+                    Color::hex(0xff6e4a),
+                    56,
+                );
+            } else if e.kind == EnemyKind::Boss && e.boss_phase == BossPhase::Telegraph {
+                let c = match e.boss_variant {
+                    BossVariant::Meadow => Color::hex(0xa7f070),
+                    BossVariant::Canyon => Color::hex(0xff9f40),
+                    BossVariant::Spire => Color::hex(0x64e3ff),
+                    BossVariant::Volcano => Color::hex(0xff5e3a),
+                    BossVariant::Citadel => Color::hex(0xfee761),
+                };
+                self.fb.draw_radial_glow(
+                    (e.x + e.w / 2.0).round() as i32,
+                    (e.y + e.h / 2.0).round() as i32,
+                    32,
+                    c,
+                    82,
+                );
+            }
+        }
+
+        // Goal portal glow
+        let boss_alive = self.enemies.iter().any(|e| e.kind == EnemyKind::Boss && e.alive);
+        let gc = if boss_alive { Color::hex(0xff5e3a) } else { Color::hex(0xfee761) };
+        let ga = if boss_alive { 38 } else { 62 };
+        self.fb.draw_radial_glow(self.goal_x.round() as i32 + 8, self.goal_y.round() as i32 + 16, 26, gc, ga);
+    }
+
+    fn render_water_reflections(&mut self, cx: i32, cy: i32) {
+        let surface_world_y = (self.level_rows - 1) as f32 * TILE_SIZE + 5.0;
+        let surface_screen_y = surface_world_y.round() as i32 - cy;
+        if surface_screen_y >= VIEW_HEIGHT as i32 || surface_screen_y < 0 {
+            return;
+        }
+        let th_id = self.level.theme.id;
+        let is_lava = th_id == "volcano";
+        let (tint, hi) = match th_id {
+            "meadow" => (Color::hex(0x286fa8), Color::hex(0xa8e8ff)),
+            "canyon" => (Color::hex(0x2c6975), Color::hex(0xd9f5c1)),
+            "spire" => (Color::hex(0x1e2c61), Color::hex(0xb8d4ff)),
+            "citadel" => (Color::hex(0x3a2040), Color::hex(0xd48ca6)),
+            _ => (Color::hex(0xd93a1a), Color::hex(0xfee761)),
+        };
+
+        let bot_row = (self.level_rows - 1) as usize;
+        let start_col = (cx / TILE_SIZE_I).max(0);
+        let end_col = ((cx + VIEW_WIDTH as i32) / TILE_SIZE_I + 1).min(self.level_cols - 1);
+        let mut tx = start_col;
+        while tx <= end_col {
+            if self.level.grid[bot_row][tx as usize] != b'#' && self.level.grid[bot_row][tx as usize] != b'=' {
+                let run_start = tx;
+                while tx <= end_col
+                    && self.level.grid[bot_row][tx as usize] != b'#'
+                    && self.level.grid[bot_row][tx as usize] != b'='
+                {
+                    tx += 1;
+                }
+                let sx0 = run_start * TILE_SIZE_I - cx;
+                let sx1 = tx * TILE_SIZE_I - cx;
+                self.fb.draw_water_strip_with_reflections(sx0, sx1, surface_screen_y, tint, hi, self.time, is_lava);
+            } else {
+                tx += 1;
+            }
+        }
     }
 
     fn render_weather_layer(&mut self, layer: u8) {
@@ -3584,6 +4011,8 @@ impl GameEngine {
             "hero_attack"
         } else if self.player.dash_timer > 0.0 {
             "hero_jump"
+        } else if !self.player.grounded && self.player.wall_slide_dir != 0.0 {
+            "hero_fall"
         } else if !self.player.grounded {
             if self.player.vy < 0.0 { "hero_jump" } else { "hero_fall" }
         } else if self.player.vx.abs() > 8.0 {
@@ -3598,12 +4027,18 @@ impl GameEngine {
             "hero_idle_1"
         };
 
+        let draw_flip = if !self.player.grounded && self.player.wall_slide_dir != 0.0 {
+            self.player.wall_slide_dir > 0.0
+        } else {
+            facing < 0.0
+        };
+
         draw_sprite(
             &mut self.fb,
             sprite,
             (px - 2.0).round() as i32,
             (py - 2.0).round() as i32,
-            facing < 0.0,
+            draw_flip,
             255,
             Some(self.armor_id),
         );

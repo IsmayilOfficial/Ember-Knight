@@ -46,6 +46,8 @@ pub enum GameMode {
     Campaign = 0,
     BossRush = 1,
     Endless = 2,
+    Custom = 3,
+    Practice = 4,
 }
 
 impl GameMode {
@@ -54,6 +56,8 @@ impl GameMode {
             GameMode::Campaign => "campaign",
             GameMode::BossRush => "boss_rush",
             GameMode::Endless => "endless",
+            GameMode::Custom => "custom",
+            GameMode::Practice => "practice",
         }
     }
 }
@@ -249,6 +253,10 @@ pub struct Player {
     pub down_slash_timer: f32,
     pub dash_strike_timer: f32,
     pub pogo_bounced_this_swing: bool,
+    pub wall_slide_dir: f32,
+    pub wall_coyote_timer: f32,
+    pub wall_coyote_dir: f32,
+    pub wall_jump_lock: f32,
 }
 
 #[derive(Clone, Debug)]
